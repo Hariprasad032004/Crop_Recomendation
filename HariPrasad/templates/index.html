@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/favicon.svg') }}">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Karnataka Crop Advisor — AI Precision Agriculture & Profit Forecasting</title>
+  <meta name="description"
+    content="AI-powered crop recommendation and price profitability forecasting for Karnataka's 31 districts. Discover optimal crops and expected net profit per hectare.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,600&family=Outfit:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
+</head>
+
+<body>
+
+  <!-- Top Navigation -->
+  <header class="site-header">
+    <div class="wrap header-wrap">
+      <a href="/" class="brand-logo">
+        <span class="brand-icon">🌾</span>
+        <div class="brand-text">
+          <span class="brand-title">Crop Advisor</span>
+          <span class="brand-badge">Karnataka</span>
+        </div>
+      </a>
+      <div class="header-actions">
+        {% include 'account_nav.html' %}
+        <a href="#advisor-form" class="btn btn-outline">Analyze Field</a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Hero Section -->
+  <section class="hero-section">
+    <div class="hero-bg-overlay"></div>
+    <div class="wrap hero-content">
+      <div class="eyebrow">ROOTED IN KARNATAKA. GROWN FOR YOU.</div>
+      <h1 class="hero-headline">
+        A better season<br>starts with your soil.<br>
+        <span class="text-gradient-gold">Grow with confidence.</span>
+
+      </h1>
+      <p class="hero-description">Find the right crops for your land. Bring soil, season and estimated returns together in one thoughtful field plan.</p>
+      <div class="hero-cta"><a href="#advisor-form" class="btn btn-primary btn-large">Plan your next harvest <span aria-hidden="true">↗</span></a><span>31 districts. One place to begin.</span></div>
+      <!-- Interactive Quick District Presets -->
+      <div class="hero-presets-box">
+        <div class="presets-label">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+          <span>Quick Regional Presets:</span>
+        </div>
+        <div class="preset-chips">
+          <button type="button" class="preset-chip" data-preset="Udupi" data-season="Kharif" data-crop="Annual">
+            <span>🌊 Coastal Paddy (Udupi)</span>
+          </button>
+          <button type="button" class="preset-chip" data-preset="Kodagu" data-season="Kharif" data-crop="Perennial">
+            <span>☕ Malnad Plantation (Kodagu)</span>
+          </button>
+          <button type="button" class="preset-chip" data-preset="Bagalkot" data-season="Rabi" data-crop="Annual">
+            <span>🌾 Northern Dry Millets (Bagalkot)</span>
+          </button>
+          <button type="button" class="preset-chip" data-preset="Mysuru" data-season="Kharif" data-crop="All">
+            <span>🍅 Southern Loam (Mysuru)</span>
+          </button>
+          <button type="button" class="preset-chip" data-preset="Dharwad" data-season="Kharif" data-crop="Annual">
+            <span>🌻 Transition Zone (Dharwad)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Hero Key Stats Grid -->
+      <div class="hero-stats-grid">
+        <div class="stat-card">
+          <span class="stat-val">31</span>
+          <span class="stat-lbl">Districts Covered</span>
+          <span class="stat-hint">Karnataka Agro Zones</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-val">{{ crop_count }}</span>
+          <span class="stat-lbl">Crops Modeled</span>
+          <span class="stat-hint">Annuals &amp; Perennials</span>
+        </div>
+        <div class="stat-card">
+          <span class="stat-val">2-Stage</span>
+          <span class="stat-lbl">Field to Forecast</span>
+          <span class="stat-hint">Suitability & estimated returns</span>
+        </div>
+        <div class="stat-card highlight">
+          <span class="stat-val">{{ current_year }}</span>
+          <span class="stat-lbl">Planning Year</span>
+          <span class="stat-hint">Dated quotes &amp; labelled estimates</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Advisory Form Section -->
+  <main class="form-container-section" id="advisor-form">
+    <div class="wrap">
+
+      {% if error %}
+      <div class="alert alert-error">
+        <div class="alert-icon">⚠️</div>
+        <div class="alert-body">
+          <strong>Notice:</strong> {{ error }}
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="section-intro">
+        <div class="section-badge">01 / YOUR FIELD PROFILE</div>
+        <h2>Every field has a story.</h2>
+        <p>Select your district to auto-populate regional soil chemistry, average rainfall, and typical elevation — or
+          adjust individual values to match your specific field report.</p>
+      </div>
+
+      <form action="/predict" method="POST" id="cropForm" class="advisor-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if not g.user %}<div class="account-notice">Explore your field below. <a href="{{ url_for('login') }}">Sign in</a> or <a href="{{ url_for('register') }}">create an account</a> before generating your report.</div>{% endif %}
+
+        <!-- Form Cards Grid -->
+        <div class="cards-grid">
+
+          <!-- CARD 1: Geographic & Time Horizon -->
+          <div class="form-card">
+            <div class="card-header">
+              <div class="card-icon icon-geo">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+                  <circle cx="12" cy="10" r="3" />
+                </svg>
+              </div>
+              <div class="card-header-text">
+                <h3>1. Region &amp; Timing</h3>
+                <p>Location and crop cultivation schedule</p>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="field-group">
+                <div class="label-row">
+                  <label for="district">District</label>
+                  <button type="button" id="btnAutofill" class="btn-text-action"
+                    title="Click to autofill typical regional averages">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M23 4v6h-6" />
+                      <path d="M1 20v-6h6" />
+                      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+                    </svg>
+                    <span>Auto-fill District Averages</span>
+                  </button>
+                </div>
+                <div class="select-wrap">
+                  <select name="district" id="district" required>
+                    {% for d in districts %}
+                    <option value="{{ d }}">{{ d }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div class="field-tip" id="districtAutofillTip">District climate profile loaded for Udupi</div>
+              </div>
+
+              <div class="field-group">
+                <label for="agro_zone">Agro-Climatic Zone</label>
+                <div class="select-wrap">
+                  <select name="agro_zone" id="agro_zone" required>
+                    {% for z in agro_zones %}
+                    <option value="{{ z }}">{{ z }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-2-col">
+                <div class="field-group">
+                  <label for="season">Season</label>
+                  <div class="select-wrap">
+                    <select name="season" id="season" required>
+                      {% for s in seasons %}
+                      <option value="{{ s }}">{{ s }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <label for="crop_type">Crop Duration</label>
+                  <div class="select-wrap">
+                    <select name="crop_type" id="crop_type" required>
+                      <option value="Annual" selected>Annual (Seasonal)</option>
+                      <option value="Perennial">Perennial (Plantation)</option>
+                      <option value="All">All Crop Types</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CARD 2: Soil Chemistry & Health -->
+          <div class="form-card">
+            <div class="card-header">
+              <div class="card-icon icon-soil">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 2v8" />
+                  <path d="m4.93 10.93 4.24 4.24" />
+                  <path d="M2 18h20" />
+                  <path d="M20 22H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2Z" />
+                </svg>
+              </div>
+              <div class="card-header-text">
+                <h3>2. Soil Chemistry</h3>
+                <p>Nutrients &amp; pH from your soil health card</p>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="field-group">
+                <label for="soil_type">Soil Type</label>
+                <div class="select-wrap">
+                  <select name="soil_type" id="soil_type" required>
+                    {% for st in soil_types %}
+                    <option value="{{ st }}">{{ st }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <div class="grid-2-col">
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="soil_ph">Soil pH</label>
+                    <span class="unit-badge">pH scale</span>
+                  </div>
+                  <input type="number" step="0.01" min="3.5" max="10.0" name="soil_ph" id="soil_ph" value="6.0"
+                    placeholder="e.g. 6.2" required>
+                  <span class="input-hint">Acidic &lt; 6.5 &lt; Alkaline</span>
+                </div>
+
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="organic_carbon">Organic Carbon</label>
+                    <span class="unit-badge">%</span>
+                  </div>
+                  <input type="number" step="0.01" min="0.05" max="5.0" name="organic_carbon" id="organic_carbon"
+                    value="0.85" placeholder="e.g. 0.8" required>
+                  <span class="input-hint">Normal: 0.5% – 1.2%</span>
+                </div>
+              </div>
+
+              <div class="grid-3-col">
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="nitrogen">Nitrogen (N)</label>
+                  </div>
+                  <input type="number" step="0.1" min="10" max="300" name="nitrogen" id="nitrogen" value="82.0"
+                    placeholder="kg/ha" required>
+                  <span class="input-hint">kg/ha</span>
+                </div>
+
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="phosphorus">Phosphorus (P)</label>
+                  </div>
+                  <input type="number" step="0.1" min="5" max="150" name="phosphorus" id="phosphorus" value="45.0"
+                    placeholder="kg/ha" required>
+                  <span class="input-hint">kg/ha</span>
+                </div>
+
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="potassium">Potassium (K)</label>
+                  </div>
+                  <input type="number" step="0.1" min="10" max="250" name="potassium" id="potassium" value="55.0"
+                    placeholder="kg/ha" required>
+                  <span class="input-hint">kg/ha</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CARD 3: Weather & Climate -->
+          <div class="form-card">
+            <div class="card-header">
+              <div class="card-icon icon-climate">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2" />
+                  <path d="M12 20v2" />
+                  <path d="m4.93 4.93 1.41 1.41" />
+                  <path d="m17.66 17.66 1.41 1.41" />
+                  <path d="M2 12h2" />
+                  <path d="M20 12h2" />
+                  <path d="m6.34 17.66-1.41 1.41" />
+                  <path d="m19.07 4.93-1.41 1.41" />
+                </svg>
+              </div>
+              <div class="card-header-text">
+                <h3>3. Climate &amp; Elevation</h3>
+                <p>Seasonal meteorological conditions</p>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="grid-2-col">
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="avg_temp">Avg Temperature</label>
+                    <span class="unit-badge">°C</span>
+                  </div>
+                  <input type="number" step="0.1" min="10" max="48" name="avg_temp" id="avg_temp" value="27.5"
+                    placeholder="e.g. 28" required>
+                  <span class="input-hint">Growing season mean</span>
+                </div>
+
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="rainfall">Rainfall</label>
+                    <span class="unit-badge">mm</span>
+                  </div>
+                  <input type="number" step="1" min="100" max="5000" name="rainfall" id="rainfall" value="3200"
+                    placeholder="e.g. 1500" required>
+                  <span class="input-hint">Annual / seasonal total</span>
+                </div>
+              </div>
+
+              <div class="grid-2-col">
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="humidity">Relative Humidity</label>
+                    <span class="unit-badge">%</span>
+                  </div>
+                  <input type="number" step="0.1" min="15" max="100" name="humidity" id="humidity" value="82.0"
+                    placeholder="e.g. 75" required>
+                  <span class="input-hint">Typical atmospheric level</span>
+                </div>
+
+                <div class="field-group">
+                  <div class="label-row">
+                    <label for="elevation">Elevation</label>
+                    <span class="unit-badge">meters</span>
+                  </div>
+                  <input type="number" step="1" min="0" max="2500" name="elevation" id="elevation" value="35"
+                    placeholder="e.g. 50" required>
+                  <span class="input-hint">Altitude above sea level</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CARD 4: Water Resources & Irrigation -->
+          <div class="form-card">
+            <div class="card-header">
+              <div class="card-icon icon-water">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z" />
+                </svg>
+              </div>
+              <div class="card-header-text">
+                <h3>4. Water &amp; Irrigation</h3>
+                <p>Supply reliability and source type</p>
+              </div>
+            </div>
+
+            <div class="card-body">
+              <div class="field-group">
+                <label for="water_source">Primary Water Source</label>
+                <div class="select-wrap">
+                  <select name="water_source" id="water_source" required>
+                    {% for w in water_sources %}
+                    <option value="{{ w }}">{{ w }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="label-row">
+                  <label for="irrigation_avail">Irrigation Availability</label>
+                  <span class="unit-badge" id="irrigationValBadge">60%</span>
+                </div>
+                <div class="range-field-wrap">
+                  <input type="range" min="0" max="100" step="1" id="irrigation_slider" value="60"
+                    class="custom-slider">
+                  <input type="number" step="0.1" min="0" max="100" name="irrigation_avail" id="irrigation_avail"
+                    value="60" required class="range-num-input">
+                </div>
+                <span class="input-hint">Percentage of crop cycle with assured water supply</span>
+              </div>
+
+              <!-- Quick Verification Box -->
+              <div class="form-info-callout">
+                <div class="callout-icon">💡</div>
+                <div class="callout-text">
+                  <strong>Did you know?</strong> Recommendations use a recent mandi quote when available,
+                  then fall back to a trained monthly model or the supplied 2026 estimate.
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div> <!-- /.cards-grid -->
+
+        <!-- Form Submission Footer -->
+        <div class="form-submit-bar">
+          <div class="submit-note">
+            <span>Made for your land.</span> Review your field values before continuing.
+          </div>
+          <div class="submit-actions">
+            <button type="button" id="btnResetForm" class="btn btn-secondary">Reset Fields</button>
+            <button type="submit" id="btnSubmitForm" class="btn btn-primary btn-large">
+              <span class="btn-text">Explore my crop recommendations</span>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                <path d="M5 12h14" />
+                <path d="m12 5 7 7-7 7" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+      </form>
+    </div>
+  </main>
+
+  <!-- Loading Modal Overlay -->
+  <div id="loadingOverlay" class="loading-overlay">
+    <div class="loading-modal">
+      <div class="loading-spinner-wrap">
+        <div class="leaf-spinner">🌱</div>
+      </div>
+      <h3>Preparing your field report</h3>
+      <p id="loadingStatusText">Matching your field with suitable crops...</p>
+      <div class="loading-bar">
+        <div class="loading-bar-fill"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Site Footer -->
+  <footer class="site-footer">
+    <!-- Site Footer -->
+    <div class="wrap footer-wrap">
+      <div class="footer-left">
+        <div class="footer-brand">🌾 Karnataka Crop Advisor</div>
+        <p class="academic-credit">Mini Project — Post Graduate Department of Computer Science, MGM College, Udupi
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Load precomputed district profiles and client scripts -->
+  <script id="districtProfilesData" type="application/json">{{ district_profiles|tojson }}</script>
+  <script id="savedFieldData" type="application/json">{{ form_data|default({})|tojson }}</script>
+  <script src="{{ url_for('static', filename='js/script.js') }}"></script>
+</body>
+
+</html>

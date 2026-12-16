@@ -1,0 +1,5 @@
+# Set CROP_DOMAIN to your public DNS name. Waitress listens only on loopback.
+{$CROP_DOMAIN} {
+    reverse_proxy 127.0.0.1:8000
+    header Strict-Transport-Security "max-age=31536000"
+}

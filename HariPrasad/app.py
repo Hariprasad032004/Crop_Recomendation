@@ -1,0 +1,412 @@
+from flask import Flask, g, render_template, request, redirect, url_for, session
+import pandas as pd
+import pickle
+import json
+import math
+from pathlib import Path
+from auth import init_auth
+from live_config import DATA, now_ist
+from live_data import DataUnavailable, read_json, refresh_daily, quote, quote_issues, status, weather, review_daily_rows
+from training import active_folder, predict_month, crop_classifier
+from price_policy import price_problem, sensitivity
+from reports import init_reports, store_report
+from model_io import load_model
+
+app = Flask(__name__)
+BASE_DIR = Path(__file__).resolve().parent
+init_auth(app)
+
+# ---------- Load everything once when the server starts ----------
+stage1_model = load_model(BASE_DIR / "stage1_crop_model.pkl")
+stage2_model = load_model(BASE_DIR / "stage2_price_model.pkl")
+
+with open(BASE_DIR / "label_encoders.pkl", "rb") as f:
+    encoders = pickle.load(f)
+
+with open(BASE_DIR / "feature_config.json", "r") as f:
+    feature_config = json.load(f)
+
+stage1_features = feature_config["stage1_features"]
+stage2_features = feature_config["stage2_features"]
+
+crop_reference = pd.read_csv(BASE_DIR / "crop_reference.csv")
+
+# Precomputed typical agronomic & climate profiles for all 31 Karnataka districts
+try:
+    with open(BASE_DIR / "district_profiles.json", "r") as f:
+        DISTRICT_PROFILES = json.load(f)
+except Exception:
+    DISTRICT_PROFILES = {}
+
+# Dropdown options for the form, pulled directly from the encoders
+DISTRICTS = sorted(encoders['district'].classes_)
+SEASONS = sorted(encoders['season'].classes_)
+SOIL_TYPES = sorted(encoders['soil_type'].classes_)
+WATER_SOURCES = sorted(encoders['water_source'].classes_)
+AGRO_ZONES = sorted(encoders['agro_climatic_zone'].classes_)
+MIN_RAW_FIT = 0.05  # Engineering screening rule, not a calibrated success probability.
+
+
+# ---------- Core prediction logic ----------
+def calculate_profitability(ref_row, predicted_price):
+    yield_qha = ref_row['expected_yield_quintal_per_ha']
+    cost = ref_row['cost_of_cultivation_per_ha']
+    transport_per_q = ref_row['transport_cost_per_quintal']
+    transport_cost = transport_per_q * yield_qha
+    total_cost = cost + transport_cost
+
+    gross_revenue = predicted_price * yield_qha
+    net_profit = gross_revenue - total_cost
+    profit_margin = (net_profit / gross_revenue) * 100 if gross_revenue > 0 else 0
+    bcr = gross_revenue / total_cost if total_cost > 0 else 0
+
+    return {
+        'predicted_price': round(predicted_price, 2),
+        'expected_yield': round(yield_qha, 2),
+        'cultivation_cost': round(cost, 2),
+        'transport_cost': round(transport_cost, 2),
+        'total_cost': round(total_cost, 2),
+        'gross_revenue': round(gross_revenue, 2),
+        'net_profit': round(net_profit, 2),
+        'profit_margin_pct': round(profit_margin, 2),
+        'benefit_cost_ratio': round(bcr, 3),
+        **sensitivity(predicted_price, yield_qha, cost, transport_per_q)
+    }
+
+
+def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_zone,
+                        soil_ph, nitrogen, phosphorus, potassium, organic_carbon,
+                        avg_temp, rainfall, humidity, irrigation_avail, elevation,
+                        top_n=5, crop_type='Annual'):
+
+    district_enc = encoders['district'].transform([district])[0]
+    season_enc = encoders['season'].transform([season])[0]
+    soil_type_enc = encoders['soil_type'].transform([soil_type])[0]
+    water_source_enc = encoders['water_source'].transform([water_source])[0]
+    zone_enc = encoders['agro_climatic_zone'].transform([agro_climatic_zone])[0]
+
+    stage1_input = pd.DataFrame([[district_enc, zone_enc, season_enc, soil_type_enc,
+                                   soil_ph, nitrogen, phosphorus, potassium, organic_carbon,
+                                   avg_temp, rainfall, humidity, irrigation_avail,
+                                   water_source_enc, elevation]],
+                                 columns=stage1_features)
+
+    classifier, model_source, model_warning = crop_classifier(stage1_model)
+    crop_probs = classifier.predict_proba(stage1_input)[0]
+    crop_classes = classifier.classes_
+
+    duration_lookup = crop_reference.set_index('crop_encoded')['crop_duration_type']
+
+    durations = ['Annual', 'Perennial'] if crop_type == 'All' else [crop_type]
+    top_indices, excluded, duration_totals = [], [], {}
+    for duration in durations:
+        indices = [i for i, c in enumerate(crop_classes) if duration_lookup.get(c) == duration]
+        duration_totals[duration] = sum(float(crop_probs[i]) for i in indices)
+        qualified = []
+        for i in sorted(indices, key=lambda i: (-crop_probs[i], int(crop_classes[i]))):
+            if crop_probs[i] < MIN_RAW_FIT:
+                excluded.append({'crop':encoders['crop'].inverse_transform([crop_classes[i]])[0],
+                                 'reason':f'Raw model score below {MIN_RAW_FIT:.0%} screening cutoff.'})
+            else:
+                qualified.append(i)
+        top_indices.extend(qualified[:top_n])
+    suitable_crops_encoded = crop_classes[top_indices]
+    suitable_crop_names = encoders['crop'].inverse_transform(suitable_crops_encoded)
+
+    results = []
+    current_year = now_ist().year
+    for idx, crop_enc, crop_name in zip(top_indices, suitable_crops_encoded, suitable_crop_names):
+        ref_row = crop_reference[crop_reference['crop_encoded'] == crop_enc].iloc[0]
+
+        stage2_input = pd.DataFrame([[crop_enc, district_enc, zone_enc, season_enc,
+                                       current_year, ref_row['msp_per_quintal'],
+                                       ref_row['market_demand_index'],
+                                       ref_row['storage_life_days'],
+                                       ref_row['transport_cost_per_quintal'],
+                                       ref_row['expected_yield_quintal_per_ha']]],
+                                     columns=stage2_features)
+
+        price_data = quote(crop_name, district)
+        price_notes = quote_issues(crop_name)
+        if price_data and price_problem(crop_name, price_data.get('price')):
+            price_notes.append(price_problem(crop_name, price_data.get('price')))
+            price_data = None
+        if price_data is None:
+            price_data = predict_month(crop_name, district)
+            if price_data and price_problem(crop_name, price_data.get('price')):
+                price_notes.append(price_problem(crop_name, price_data.get('price')))
+                price_data = None
+        if price_data is None:
+            predicted_price = float(stage2_model.predict(stage2_input)[0])
+            price_data = {
+                'price_kind': f'Bundled price-model estimate ({current_year})',
+                'price_source': 'Supplied price model',
+                'price_date': '',
+                'price_scope': 'Karnataka estimate',
+                'price_basis':'Bundled model estimates',
+                'price_confidence':'Low confidence',
+                'price_warnings':['Unvalidated price-model fallback; not a current market quote or harvest-price forecast.']
+            }
+        else:
+            predicted_price = float(price_data['price'])
+
+        problem = price_problem(crop_name, predicted_price)
+        if problem:
+            excluded.append({'crop':crop_name,'reason':'No usable price: '+problem})
+            continue
+
+        profit_info = calculate_profitability(ref_row, predicted_price)
+        if profit_info['net_profit'] <= 0:
+            excluded.append({'crop':crop_name,'reason':'Non-positive base net return after cultivation and transport costs.'})
+            continue
+        profit_info['crop'] = crop_name
+        profit_info['crop_type'] = duration_lookup.get(crop_enc)
+        duration = duration_lookup.get(crop_enc)
+        relative_fit = float(crop_probs[idx]) / duration_totals[duration]
+        profit_info['raw_fit_score'] = round(float(crop_probs[idx]) * 100, 2)
+        profit_info['suitability_score'] = round(relative_fit * 100, 1)
+        profit_info['ranking_score'] = round(profit_info['net_profit'] * relative_fit, 4)
+        profit_info['crop_model_source'] = model_source
+        profit_info['image'] = crop_name.lower().replace(' ', '_') + '.jpg'
+        profit_info['price_kind'] = price_data['price_kind']
+        profit_info['price_source'] = price_data['price_source']
+        profit_info['price_date'] = price_data.get('price_date', '')
+        profit_info['price_scope'] = price_data.get('price_scope', '')
+        profit_info['price_basis'] = price_data.get('price_basis', 'Reported market prices' if price_data['price_kind']=='Reported daily mandi price' else 'Model estimates')
+        profit_info['price_confidence'] = price_data.get('price_confidence','Low confidence')
+        profit_info['price_variety'] = price_data.get('price_variety','Unspecified')
+        profit_info['price_grade'] = price_data.get('price_grade','Unspecified')
+        profit_info['price_warnings'] = price_notes + price_data.get('price_warnings',[])
+        if predicted_price < ref_row['msp_per_quintal']:
+            profit_info['price_warnings'].append('Below the supplied support-price reference; that reference is not a verified current MSP or guaranteed sale price.')
+        reference_year=feature_config.get('price_reference_last_year',current_year)
+        if current_year > reference_year and profit_info['price_basis']=='Bundled model estimates':
+            profit_info['price_warnings'].append(f'Inference year exceeds the supplied dataset ending in {reference_year}; trees cannot extrapolate price trends reliably.')
+        profit_info['return_period'] = 'reference harvest (mature plantation)' if duration=='Perennial' else 'season'
+
+        results.append(profit_info)
+
+    results_df = pd.DataFrame(results)
+    if not results_df.empty:
+        results_df = results_df.sort_values(by=['crop_type','price_basis','ranking_score','crop'],ascending=[True,True,False,True]).reset_index(drop=True)
+        results_df.index += 1
+    results_df.attrs.update(excluded=excluded,model_source=model_source,model_warning=model_warning,
+                            min_raw_fit=MIN_RAW_FIT,year=current_year)
+    return results_df
+
+
+def result_groups(records):
+    groups={}
+    for row in records:
+        key=(row['crop_type'],row['price_basis'])
+        groups.setdefault(key,{'duration':key[0],'basis':key[1],'results':[]})['results'].append(row)
+    return list(groups.values())
+
+
+init_reports(app, result_groups)
+
+
+def render_data_page(district, weather_data=None, errors=None, message=None):
+    daily = read_json(DATA / 'daily_prices.json', {})
+    monthly = read_json(DATA / 'monthly_prices.json', {})
+    last_fetch = read_json(DATA / 'last_fetch.json', {})
+    daily_records = daily.get('records', []) if isinstance(daily, dict) else []
+    monthly_records = monthly.get('records', []) if isinstance(monthly, dict) else []
+    daily_records = review_daily_rows(daily_records)
+    district_prices = [row for row in daily_records if row.get('district') == district]
+    if not district_prices:
+        district_prices = daily_records
+    district_prices = sorted(district_prices, key=lambda row: row.get('date', ''), reverse=True)[:12]
+
+    model_folder = active_folder()
+    model_metrics = read_json(model_folder / 'market_metrics.json', {}) if model_folder else {}
+    data_status = status()
+    return render_template(
+        'data.html',
+        districts=DISTRICTS,
+        district=district,
+        weather_data=weather_data,
+        daily_prices=district_prices,
+        daily_status=data_status['daily'],
+        monthly_records=data_status['monthly_records'],
+        monthly_range=data_status['monthly_range'],
+        weather_observations=data_status['weather_observations'],
+        last_fetch=last_fetch,
+        model_metrics=model_metrics,
+        errors=errors or [],
+        message=message
+    )
+
+
+# ---------- Routes ----------
+@app.route('/')
+def index():
+    return render_template('index.html',
+                            crop_count=len(encoders['crop'].classes_),
+                            districts=DISTRICTS,
+                            seasons=SEASONS,
+                            soil_types=SOIL_TYPES,
+                            water_sources=WATER_SOURCES,
+                            agro_zones=AGRO_ZONES,
+                            district_profiles=DISTRICT_PROFILES,
+                            form_data=session.get('field_inputs', {}), current_year=now_ist().year)
+
+
+@app.get('/data')
+def live_data_page():
+    if not g.user:
+        return redirect(url_for('login'))
+    district = request.args.get('district', 'Udupi')
+    if district not in DISTRICTS:
+        return render_data_page('Udupi', errors=['Choose a valid district.']), 400
+    errors = []
+    try:
+        weather_data = weather(district)
+    except DataUnavailable as exc:
+        app.logger.warning('Live weather fetch failed for %s: %s', district, exc)
+        weather_data = None
+        errors.append(str(exc))
+    return render_data_page(district, weather_data=weather_data, errors=errors)
+
+
+@app.post('/data/refresh')
+def refresh_live_data():
+    if not g.user:
+        return redirect(url_for('login'))
+    district = request.form.get('district', '')
+    if district not in DISTRICTS:
+        return render_data_page('Udupi', errors=['Choose a valid district.']), 400
+
+    errors = []
+    weather_data = None
+    try:
+        weather_data = weather(district, force=True)
+    except DataUnavailable as exc:
+        app.logger.warning('Live weather refresh failed for %s: %s', district, exc)
+        errors.append('Weather: ' + str(exc))
+    try:
+        refresh_daily(force=True)
+    except DataUnavailable as exc:
+        app.logger.warning('Mandi price refresh failed: %s', exc)
+        errors.append('Mandi prices: ' + str(exc))
+
+    message = 'Live data refresh completed.' if not errors else None
+    return render_data_page(district, weather_data=weather_data, errors=errors, message=message)
+
+
+@app.route('/predict', methods=['GET', 'POST'])
+def predict():
+    if request.method == 'GET':
+        return redirect(url_for('index'))
+
+    try:
+        choices = {'district': DISTRICTS, 'season': SEASONS, 'soil_type': SOIL_TYPES,
+                   'water_source': WATER_SOURCES, 'agro_zone': AGRO_ZONES,
+                   'crop_type': ['Annual', 'Perennial', 'All']}
+        limits = {'soil_ph': (3.5, 10), 'nitrogen': (10, 300), 'phosphorus': (5, 150),
+                  'potassium': (10, 250), 'organic_carbon': (0.05, 5), 'avg_temp': (10, 48),
+                  'rainfall': (100, 5000), 'humidity': (15, 100),
+                  'irrigation_avail': (0, 100), 'elevation': (0, 2500)}
+        for field, options in choices.items():
+            if request.form.get(field) not in options:
+                raise ValueError('Choose a valid ' + field.replace('_', ' ') + '.')
+        for field, (minimum, maximum) in limits.items():
+            try:
+                value = float(request.form.get(field, ''))
+            except ValueError:
+                raise ValueError('Enter a number for ' + field.replace('_', ' ') + '.')
+            if not math.isfinite(value) or not minimum <= value <= maximum:
+                raise ValueError(f"{field.replace('_', ' ').capitalize()} must be between {minimum} and {maximum}.")
+        district = request.form['district']
+        season = request.form['season']
+        soil_type = request.form['soil_type']
+        water_source = request.form['water_source']
+        agro_zone = request.form['agro_zone']
+
+        soil_ph = float(request.form.get('soil_ph', 6.5))
+        nitrogen = float(request.form.get('nitrogen', 80.0))
+        phosphorus = float(request.form.get('phosphorus', 50.0))
+        potassium = float(request.form.get('potassium', 60.0))
+        organic_carbon = float(request.form.get('organic_carbon', 0.8))
+        avg_temp = float(request.form.get('avg_temp', 26.0))
+        rainfall = float(request.form.get('rainfall', 1000.0))
+        humidity = float(request.form.get('humidity', 65.0))
+        irrigation_avail = float(request.form.get('irrigation_avail', 50.0))
+        elevation = float(request.form.get('elevation', 500.0))
+        crop_type = request.form.get('crop_type', 'Annual')
+
+        form_data = {
+            'district': district,
+            'season': season,
+            'soil_type': soil_type,
+            'water_source': water_source,
+            'agro_zone': agro_zone,
+            'soil_ph': soil_ph,
+            'nitrogen': nitrogen,
+            'phosphorus': phosphorus,
+            'potassium': potassium,
+            'organic_carbon': organic_carbon,
+            'avg_temp': avg_temp,
+            'rainfall': rainfall,
+            'humidity': humidity,
+            'irrigation_avail': irrigation_avail,
+            'elevation': elevation,
+            'crop_type': crop_type
+        }
+
+        session['field_inputs'] = form_data
+
+        live_data_warning = None
+        try:
+            refresh_daily()
+        except DataUnavailable as exc:
+            app.logger.warning('Automatic mandi price refresh failed: %s', exc)
+            live_data_warning = str(exc)
+
+        results_df = recommend_and_rank(
+            district, season, soil_type, water_source, agro_zone,
+            soil_ph, nitrogen, phosphorus, potassium, organic_carbon,
+            avg_temp, rainfall, humidity, irrigation_avail, elevation,
+            top_n=5, crop_type=crop_type
+        )
+
+        records = results_df.to_dict('records')
+        warnings = []
+        profile = DISTRICT_PROFILES.get(district,{})
+        for field, label in [('agro_zone','agro-climatic zone'),('soil_type','soil type')]:
+            if profile.get(field) and form_data[field] != profile[field]:
+                warnings.append(f"Selected {label} differs from the {district} preset ({profile[field]}). Confirm your field measurement or selection.")
+        if results_df.attrs.get('model_warning'):
+            warnings.append(results_df.attrs['model_warning'])
+
+        summary = {
+            'total_crops': len(records),
+            'group_count': len(result_groups(records)),
+            'cutoff_pct': MIN_RAW_FIT * 100,
+            'model_source': results_df.attrs.get('model_source','Bundled crop classifier')
+        }
+
+        snapshot = dict(results=records, summary=summary, form_data=form_data,
+                        district=district, season=season, warnings=warnings,
+                        excluded=results_df.attrs.get('excluded',[]),
+                        generated_at=now_ist().isoformat(), live_data_warning=live_data_warning)
+        store_report(snapshot)
+        return render_template('results.html', **snapshot, groups=result_groups(records))
+    except Exception as e:
+        if not isinstance(e, ValueError):
+            app.logger.error(f"Prediction error: {e}", exc_info=True)
+        return render_template('index.html',
+                                crop_count=len(encoders['crop'].classes_),
+                                districts=DISTRICTS,
+                                seasons=SEASONS,
+                                soil_types=SOIL_TYPES,
+                                water_sources=WATER_SOURCES,
+                                agro_zones=AGRO_ZONES,
+                                district_profiles=DISTRICT_PROFILES,
+                                current_year=now_ist().year,
+                                form_data={key: request.form.get(key, '') for key in choices.keys() | limits.keys()},
+                                error=str(e) if isinstance(e, ValueError) else 'Recommendations are temporarily unavailable. Please try again.'), 400 if isinstance(e, ValueError) else 500
+
+
+if __name__ == '__main__':
+    app.run(debug=False)

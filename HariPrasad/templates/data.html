@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Live Data &amp; Training &mdash; Karnataka Crop Advisor</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap nav-wrap">
+      <a href="/" class="brand-logo">
+        <span class="brand-icon">🌾</span>
+        <div class="brand-text"><span class="brand-title">Crop Advisor</span><span class="brand-badge">Karnataka</span></div>
+      </a>
+      <div class="nav-actions">
+        <a href="/" class="btn btn-outline btn-sm">Field planner</a>
+        {% include 'account_nav.html' %}
+      </div>
+    </div>
+  </header>
+
+  <main class="form-container-section">
+    <div class="wrap">
+      <div class="section-intro">
+        <div class="section-badge">LIVE SOURCES / MODEL TRAINING</div>
+        <h1>Live data &amp; training</h1>
+        <p>Fetch the latest available weather and mandi reports, review their provenance, and build an evaluated market-price model.</p>
+      </div>
+
+      {% if message %}
+      <div class="alert">{{ message }}</div>
+      {% endif %}
+      {% for error in errors %}
+      <div class="alert alert-error"><strong>Refresh issue:</strong> {{ error }}</div>
+      {% endfor %}
+
+      <section class="form-card">
+        <div class="card-header">
+          <div class="card-header-text"><h2>Refresh live inputs</h2><p>Weather is modelled for the district headquarters, not measured at your field.</p></div>
+        </div>
+        <div class="card-body">
+          <form action="{{ url_for('refresh_live_data') }}" method="POST" class="submit-actions">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label for="district">Karnataka district</label>
+            <select name="district" id="district" required>
+              {% for item in districts %}
+              <option value="{{ item }}" {% if item == district %}selected{% endif %}>{{ item }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-primary">Fetch latest data</button>
+          </form>
+        </div>
+      </section>
+
+      <div class="cards-grid">
+        <section class="form-card">
+          <div class="card-header"><div class="card-header-text"><h2>Weather now</h2><p>Open-Meteo current model conditions</p></div></div>
+          <div class="card-body">
+            {% if weather_data %}
+              <p><strong>{{ weather_data.district }}</strong> · {{ weather_data.observed_at }} · {{ weather_data.cache_status }}</p>
+              <p>{{ weather_data.data_kind }}</p>
+              <p>Temperature: {{ weather_data.current.temperature_2m }} °C</p>
+              <p>Relative humidity: {{ weather_data.current.relative_humidity_2m }}%</p>
+              <p>Precipitation: {% if weather_data.current.precipitation is not none %}{{ weather_data.current.precipitation }} mm{% else %}N/A{% endif %}</p>
+              {% if weather_data.stale %}<p class="alert alert-error">{{ weather_data.warning }}</p>{% endif %}
+              <p><a href="{{ weather_data.source_url }}" target="_blank" rel="noopener noreferrer">Source: {{ weather_data.source }}</a></p>
+              <p>{{ weather_data.location_note }}</p>
+              {% if weather_data.forecast %}
+              <h3>7-day forecast</h3>
+              <ul>
+                {% for day in weather_data.forecast %}
+                <li>{{ day.time }}: {{ day.temperature_2m_mean }} °C mean, {{ day.precipitation_sum }} mm rain</li>
+                {% endfor %}
+              </ul>
+              {% endif %}
+            {% else %}
+              <p>Weather is not available yet. Use “Fetch latest data” to try again.</p>
+            {% endif %}
+          </div>
+        </section>
+
+        <section class="form-card">
+          <div class="card-header"><div class="card-header-text"><h2>Mandi price data</h2><p>Daily reported prices are not live exchange ticks.</p></div></div>
+          <div class="card-body">
+            {% if daily_status %}
+              <p>Source: {{ daily_status.source|default('Not fetched yet') }}</p>
+              <p>Fetched: {{ daily_status.fetched_at|default('Not fetched yet') }}</p>
+              <p>Latest report date: {{ daily_status.latest_date|default('N/A') }}</p>
+              <p>Cached daily records: {{ daily_prices|length }} shown</p>
+              {% if daily_prices %}
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Crop</th><th>Market</th><th>Modal price</th><th>Report date</th></tr></thead>
+                  <tbody>
+                    {% for row in daily_prices %}
+                    <tr><td>{{ row.crop }}<br><small>{{ row.variety }} · {{ row.grade }}</small></td><td>{{ row.market }} ({{ row.district }})</td><td>₹{{ "{:,.0f}".format(row.modal_price) }} / {{ row.unit }}<br><strong>{{ 'Eligible for screening' if row.quality.eligible else 'Excluded from calculations' }}</strong>{% for issue in row.quality.issues %}<br><small>{{ issue }}</small>{% endfor %}{% for note in row.quality.warnings %}<br><small>{{ note }}</small>{% endfor %}</td><td>{{ row.date }}</td></tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+              {% else %}
+              <p>No daily price records are cached yet.</p>
+              {% endif %}
+              <p>{{ daily_status.scope|default('Availability depends on the reporting market and crop.') }}</p>
+            {% else %}
+              <p>No mandi records have been fetched yet.</p>
+            {% endif %}
+          </div>
+        </section>
+      </div>
+
+      <section class="form-card">
+        <div class="card-header"><div class="card-header-text"><h2>Curated training data</h2><p>New data is stored for review; models are not retrained automatically.</p></div></div>
+        <div class="card-body">
+          <p>Archived district weather samples: {{ weather_observations }}</p>
+          <p>Historical monthly price samples: {{ monthly_records }}{% if monthly_range[0] %} ({{ monthly_range[0] }} to {{ monthly_range[1] }}){% endif %}</p>
+          {% if model_metrics %}
+            <p>Active market model: {{ model_metrics.selected }} · evaluated through {{ model_metrics.test_periods[-1] if model_metrics.test_periods else 'N/A' }}</p>
+            {% if model_metrics.test_selected %}
+            <p>Held-out test MAE: ₹{{ "{:,.2f}".format(model_metrics.test_selected.mae_inr_quintal) }}/quintal</p>
+            {% endif %}
+          {% else %}
+            <p>No trained live-price model is active yet. Fetch historical data and run the training command below.</p>
+          {% endif %}
+          {% if last_fetch.errors %}
+            <p class="alert alert-error">Last history fetch reported {{ last_fetch.errors|length }} issue(s). See the terminal output for details.</p>
+          {% endif %}
+          <p>From the project folder, run this in PowerShell (historical fetch and evaluation can take several minutes):</p>
+          <pre><code>.\.venv\Scripts\python.exe HariPrasad\pipeline.py --fetch --train</code></pre>
+          <p>The price model trains on completed monthly mandi prices with chronological validation. Crop-suitability training still uses the bundled labelled dataset; weather data and mandi prices do not label actual crop success.</p>
+          <p>Soil chemistry and harvest yield are not available as live district-level measurements in this app. Enter soil-card/lab results, and record actual harvest outcomes before using them as crop-model labels.</p>
+          <p><a href="https://api.agmarknet.gov.in/" target="_blank" rel="noopener noreferrer">Agmarknet reports</a> · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

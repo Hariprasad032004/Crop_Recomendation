@@ -1,0 +1,32 @@
+{
+  "stage1_features": [
+    "district_encoded",
+    "agro_climatic_zone_encoded",
+    "season_encoded",
+    "soil_type_encoded",
+    "soil_ph",
+    "nitrogen_n_kg_ha",
+    "phosphorus_p_kg_ha",
+    "potassium_k_kg_ha",
+    "organic_carbon_pct",
+    "avg_temperature_c",
+    "rainfall_mm",
+    "humidity_pct",
+    "irrigation_availability_pct",
+    "water_source_encoded",
+    "elevation_m"
+  ],
+  "stage2_features": [
+    "crop_encoded",
+    "district_encoded",
+    "agro_climatic_zone_encoded",
+    "season_encoded",
+    "year",
+    "msp_per_quintal",
+    "market_demand_index",
+    "storage_life_days",
+    "transport_cost_per_quintal",
+    "expected_yield_quintal_per_ha"
+  ],
+  "price_reference_last_year": 2026
+}

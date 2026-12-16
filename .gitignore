@@ -1,0 +1,12 @@
+.venv*/
+__pycache__/
+*.pyc
+instance/
+test-artifacts/
+.env
+tmp*/
+/HariPrasad/data/live/
+/HariPrasad/models/trained/
+.model-source/
+/output/
+/tmp/
