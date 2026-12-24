@@ -16,6 +16,8 @@ app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 init_auth(app)
 
+print("Database location:", app.config["DATABASE"])
+
 # ---------- Load everything once when the server starts ----------
 stage1_model = load_model(BASE_DIR / "stage1_crop_model.pkl")
 stage2_model = load_model(BASE_DIR / "stage2_price_model.pkl")
