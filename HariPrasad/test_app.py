@@ -180,7 +180,7 @@ class CropAdvisorTests(unittest.TestCase):
                 self.assertTrue((results.net_profit > 0).all())
                 self.assertTrue((results.crop_type == 'Annual').all())
                 for _, group in results.groupby(['crop_type','price_basis']):
-                    self.assertTrue(group.ranking_score.is_monotonic_decreasing)
+                    self.assertTrue(group.net_profit.is_monotonic_increasing)
 
 
 if __name__ == '__main__':

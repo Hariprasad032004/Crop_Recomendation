@@ -59,11 +59,28 @@ def run_browser_checks():
                 assert page.locator('.crop-result-card').evaluate_all("cards => cards.every(card => card.dataset.cropType === 'perennial')")
                 page.screenshot(path=str(output / 'results-desktop.png'), full_page=True)
                 first_profit = page.locator('.dynamic-profit').first.inner_text()
+                per_ha = page.locator('.per-ha-profit').first.inner_text()
                 first_range = page.locator('.dynamic-range').first.inner_text()
                 page.locator('#landScaleInput').fill('2')
                 assert page.locator('.dynamic-profit').first.inner_text() != first_profit
                 assert page.locator('.dynamic-range').first.inner_text() != first_range
                 assert 'mature plantation' in page.locator('.dynamic-unit').first.inner_text()
+                for area in ('100', '1000', '0.1'):
+                    page.locator('#landScaleInput').fill(area)
+                    assert page.locator('#landScaleInput').input_value() == area
+                    assert page.locator('.per-ha-profit').first.inner_text() == per_ha
+                    assert page.locator('.crop-result-card').first.evaluate('''(card, area) =>
+                        card.querySelector('.dynamic-profit').textContent === '₹' +
+                        (Number(card.dataset.netProfit) * Number(area)).toLocaleString('en-IN',
+                          {minimumFractionDigits:2,maximumFractionDigits:2})''', area)
+                page.locator('#landScaleInput').fill('1001')
+                assert page.locator('#areaError').is_visible()
+                page.locator('#landScaleInput').fill('')
+                page.locator('#landScaleInput').press_sequentially('100')
+                assert page.locator('#landScaleInput').input_value() == '100'
+                assert not page.locator('#areaError').is_visible()
+                page.get_by_role('button',name='Increase area by one hectare').click()
+                assert page.locator('#landScaleInput').input_value() == '101'
                 page.locator('[data-filter="annual"]').click()
                 assert page.locator('#filterEmpty').is_visible()
                 page.locator('[data-filter="all"]').click()
@@ -83,7 +100,12 @@ def run_browser_checks():
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 page.locator('#btnSubmitForm').click()
                 page.wait_for_url('**/predict')
-                for view, key in [('fit','fit'),('profit','netProfit'),('balanced','rankingScore')]:
+                assert page.locator('#rankingView').input_value() == 'profit_asc'
+                assert page.locator('.crop-ranking-group').evaluate_all('''groups => groups.every(group => {
+                    const cards = [...group.querySelectorAll('.crop-result-card')];
+                    return cards.every((c, i) => i === 0 || Number(cards[i-1].dataset.netProfit) <= Number(c.dataset.netProfit));
+                })''')
+                for view, key in [('fit','fit'),('profit_desc','netProfit'),('balanced','rankingScore')]:
                     page.locator('#rankingView').select_option(view)
                     assert page.locator('.crop-ranking-group').evaluate_all('''(groups, key) => groups.every(group => {
                         const cards = [...group.querySelectorAll('.crop-result-card')];
@@ -95,8 +117,21 @@ def run_browser_checks():
                 page.get_by_role('link',name='Saved reports',exact=True).click()
                 page.get_by_role('link',name='Bagalkot · Rabi',exact=True).first.click()
                 assert 'Snapshot prices have not been refreshed' in page.locator('.report-timestamp').inner_text()
+                page.goto('http://127.0.0.1:5051/?district=Belagavi')
+                expect(page.locator('#district')).to_have_value('Belagavi')
+                page.locator('#btnSubmitForm').click()
+                page.wait_for_url('**/predict')
+                assert page.locator('.crop-ranking-group').evaluate_all('''groups => groups.every(group => {
+                    const cards = [...group.querySelectorAll('.crop-result-card')];
+                    return cards.every((c, i) => i === 0 || Number(cards[i-1].dataset.netProfit) <= Number(c.dataset.netProfit));
+                })''')
+                page.screenshot(path=str(output / 'belagavi-results-mobile.png'), full_page=True)
                 page.get_by_role('button', name='Sign out').click()
                 page.get_by_role('link', name='Sign in', exact=True).first.click()
+                page.get_by_role('link',name='Forgot password?',exact=True).click()
+                assert page.get_by_text('Forgot your password?',exact=True).is_visible()
+                assert page.get_by_text('Automatic email recovery is not configured',exact=False).is_visible()
+                page.get_by_role('link',name='Return to sign in',exact=True).click()
                 page.locator('#email').fill('browser@example.com')
                 page.locator('#password').fill('Incorrect password')
                 page.get_by_role('button', name='Sign in', exact=True).click()

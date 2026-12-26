@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Forgot password — Crop Advisor</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='css/style.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/premium.css') }}"><link rel="stylesheet" href="{{ url_for('static',filename='css/simple.css') }}"></head>
+<body class="auth-body"><main class="auth-panel recovery-panel">
+<a href="{{ url_for('login') }}" class="back-link">← Back to sign in</a>
+<h1>Forgot your password?</h1><p>You can reset your password without losing your saved reports.</p>
+<ol class="recovery-steps"><li>Contact the person who manages this Crop Advisor installation and provide your registered email address.</li><li>After verifying your identity, they will share a private reset link.</li><li>Open the link and choose a new password. The link works once and expires after 15 minutes.</li></ol>
+<p class="account-notice">Automatic email recovery is not configured on this installation. No email is sent from this page.</p>
+<a class="btn btn-primary" href="{{ url_for('login') }}">Return to sign in</a>
+</main></body></html>

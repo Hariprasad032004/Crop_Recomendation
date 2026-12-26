@@ -1,0 +1,50 @@
+/* Compact, readable field planner and estimates. */
+body { background: #f5f7f6; font-family: system-ui, -apple-system, sans-serif; }
+h1, h2, h3, .hero-headline, .crop-name { font-family: inherit; }
+.hero-section { padding-top: 32px; background: #edf4ef; }
+.hero-section::after { display: none; }
+.hero-headline { font-size: clamp(2rem, 4vw, 3rem); max-width: 100%; }
+.hero-description { max-width: 680px; }
+.hero-content { padding-bottom: 28px; }
+.hero-presets-box { margin-top: 24px; }
+.eyebrow, .hero-cta { display: none; }
+.results-hero-banner { padding: 28px 0 20px; background: #edf4ef; }
+.results-hero-banner h1 { font-size: 2rem; }
+.kpi-summary-grid { margin-top: 20px; }
+.kpi-card, .calculator-card, .crop-result-card, .form-card { box-shadow: none; border-radius: 10px; }
+.kpi-value { font-size: 1.6rem; }
+.estimate-note { margin-bottom: 22px; }
+.estimate-note summary { cursor: pointer; font-weight: 600; }
+.card-inner-grid { grid-template-columns: 170px minmax(0, 1fr); gap: 24px; padding: 24px; }
+.crop-image-wrapper { height: 120px; min-height: 0; }
+.crop-name { font-size: 1.7rem; }
+.profit-number { font-size: 1.7rem; }
+.farm-total { margin-top: 8px; padding-top: 8px; border-top: 1px solid #dbe4df; font-size: .95rem; }
+.farm-total .dynamic-profit { font-weight: 700; }
+.farm-total .dynamic-unit { display: block; font-size: .8rem; }
+.near-break-even { background: #fff4db; color: #744b0b; padding: 12px; border-left: 3px solid #b47b17; border-radius: 4px; margin: 12px 0; }
+.scale-val-box input { width: 110px; }
+.area-step { min-width: 38px; min-height: 40px; border: 1px solid #cbd3c3; background: white; color: #244d36; border-radius: 6px; font-size: 1.2rem; cursor: pointer; }
+.calc-input-group { flex-wrap: wrap; }
+.area-help { font-size: .85rem; margin-top: 8px; }
+.area-error { color: #9a3412; margin-top: 8px; }
+.password-label { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.password-label a { font-size: .85rem; color: #245b40; text-decoration: underline; }
+.auth-layout { max-width: 1000px; }
+.auth-story { background: #e5eee8; color: #244d36; }
+.auth-story::before, .auth-story::after { display: none; }
+.auth-story h1 { font-size: 2.6rem; }
+.recovery-panel { max-width: 640px; margin: 40px auto; background: white; border: 1px solid #dbe4df; border-radius: 12px; }
+.recovery-steps { padding-left: 22px; margin: 24px 0; }
+.recovery-steps li { margin-bottom: 14px; }
+@media (max-width: 700px) {
+  .wrap { padding-inline: 18px; }
+  .card-inner-grid { grid-template-columns: 1fr; padding: 16px; gap: 16px; }
+  .crop-media-col { display: block; }
+  .crop-image-wrapper { display: none; }
+  .crop-headline { flex-wrap: wrap; }
+  .profit-highlight { text-align: left; }
+  .calc-input-group { width: 100%; }
+  .calc-input-group .custom-slider { flex-basis: 100%; }
+  .recovery-panel { margin: 18px; padding: 24px; }
+}

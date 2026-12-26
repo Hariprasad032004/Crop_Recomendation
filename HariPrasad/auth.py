@@ -133,8 +133,7 @@ def init_auth(app):
 
     @app.get('/account-recovery')
     def account_recovery():
-        return render_template('message.html',title='Recover your account',
-                               message='Ask the local application administrator to verify your identity and issue a password-reset link. Links expire after 15 minutes and work once. Email delivery is not configured.')
+        return render_template('account_recovery.html')
 
     @app.route('/reset-password',methods=['GET','POST'])
     def reset_password():

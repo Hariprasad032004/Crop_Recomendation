@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/results.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/simple.css') }}">
 </head>
 <body class="results-body">
   <header class="results-top-nav no-print"><div class="wrap nav-wrap">
@@ -16,7 +17,7 @@
   </div></header>
   <section class="results-hero-banner"><div class="wrap">
     <div class="hero-breadcrumbs">{{ district }} · {{ season }} · {{ form_data.crop_type }}</div>
-    <h1>Your next harvest, considered.</h1>
+    <h1>Crop estimates for {{ district }}</h1>
     <p class="results-subtitle">Crops screened for relative fit, then compared within the same crop duration and price basis.</p>
     <p class="report-timestamp">Calculated {{ generated_at }} · Saved to your account.{% if saved_report %} Snapshot prices have not been refreshed.{% endif %}</p>
     {% if live_data_warning %}<p class="alert alert-error">Live mandi refresh failed: {{ live_data_warning }}. Eligible cached quotes or screened model estimates are used below.</p>{% endif %}
@@ -31,18 +32,19 @@
   </div></section>
   <section class="calculator-section no-print"><div class="wrap"><div class="calculator-card">
     <div class="calc-header"><div class="calc-title"><h3>Farm size and scenario calculator</h3><p>Scale the reference estimates for your land area.</p></div></div>
-    <div class="calc-controls"><div class="calc-input-group"><label for="landScaleSlider">Land area:</label><input type="range" id="landScaleSlider" min="0.1" max="25" step="0.1" value="1" class="custom-slider"><div class="scale-val-box"><input type="number" id="landScaleInput" min="0.1" max="25" step="0.1" value="1" aria-label="Farm size in hectares"><span>hectares</span></div></div><div class="calc-acre-equiv"><strong id="acreEquivText">2.47 Acres</strong></div></div>
+    <div class="calc-controls"><div class="calc-input-group"><label for="landScaleSlider">Land area:</label><input type="range" id="landScaleSlider" min="0.1" max="1000" step="0.1" value="1" class="custom-slider"><button type="button" class="area-step" data-area-step="-1" aria-label="Decrease area by one hectare">−</button><div class="scale-val-box"><input type="number" id="landScaleInput" min="0.1" max="1000" step="0.1" value="1" aria-label="Farm size in hectares" aria-describedby="areaHelp areaError"><span>hectares</span></div><button type="button" class="area-step" data-area-step="1" aria-label="Increase area by one hectare">+</button></div><div class="calc-acre-equiv"><strong id="acreEquivText">2.47 Acres</strong></div></div>
+    <p id="areaHelp" class="area-help">Enter 0.1–1,000 hectares. All farm totals scale with this area; per-hectare estimates stay fixed.</p><p id="areaError" class="area-error" role="alert" hidden>Enter 0.1–1,000 hectares in steps of 0.1. Totals still show the last valid area.</p>
   </div></div></section>
   <section class="filter-section no-print"><div class="wrap filter-wrap">
     <div class="filter-tabs"><button type="button" class="filter-tab active" aria-pressed="true" data-filter="all">All options ({{ results|length }})</button><button type="button" class="filter-tab" aria-pressed="false" data-filter="annual">Annual Only</button><button type="button" class="filter-tab" aria-pressed="false" data-filter="perennial">Perennial Only</button><button type="button" class="filter-tab" aria-pressed="false" data-filter="high-bcr">BCR ≥ 1.5</button></div>
-    <div class="ranking-control"><label for="rankingView">Rank within each group</label><select id="rankingView"><option value="balanced">Fit-weighted profit</option><option value="fit">Relative fit first</option><option value="profit">Profit first</option></select></div>
+    <div class="ranking-control"><label for="rankingView">Rank within each group</label><select id="rankingView"><option value="profit_asc">Profit: low to high</option><option value="profit_desc">Profit: high to low</option><option value="fit">Relative fit: high to low</option><option value="balanced">Fit-weighted profit: high to low</option></select></div>
   </div></section>
   <main class="results-list-section"><div class="wrap">
-    <div class="estimate-note">
+    <div class="estimate-note"><p><strong>Planning estimates, not guaranteed earnings.</strong> Reference yields and costs are not measured on your farm. Default order: profit low to high within each comparison.</p><details><summary>How to read these estimates</summary>
       <p><strong>Read the price source on each card.</strong> Reported mandi prices, monthly forecasts and bundled model estimates are ranked separately. Prices reflect their displayed date or model basis; they do not forecast the selected {{ season }} harvest.</p>
-      <p>Relative fit is normalized within annual or perennial crop classes before screening. It is not the probability of a successful harvest. The default order uses base net return × relative fit; use the selector to compare fit-first or profit-first views within each group.</p>
+      <p>Relative fit is normalized within annual or perennial crop classes before screening. It is not the probability of a successful harvest. Use the selector for profit high to low, relative fit, or fit-weighted profit. Position 1 in ascending order means the lowest estimated profit, not the best crop.</p>
       <p>Ranges vary price and yield together by ±20%, hold cultivation cost fixed and scale transport with yield. These are sensitivity scenarios, not confidence intervals. Perennial figures describe a mature plantation's reference harvest, exclude establishment years, and are never ranked against annual crops.</p>
-    </div>
+    </details></div>
     <p id="filterEmpty" class="account-notice" hidden>No crops match this filter. Try All options.</p>
     {% for group in groups %}
     <section class="crop-ranking-group" data-duration="{{ group.duration|lower }}">
@@ -58,15 +60,16 @@
               <div class="suitability-gauge-box"><div class="gauge-header"><span class="gauge-title">Relative fit</span><span class="gauge-pct">{{ crop.suitability_score }}%</span></div><div class="gauge-track"><div class="gauge-bar" data-suitability="{{ crop.suitability_score }}"></div></div><span class="gauge-note">Share within {{ crop.crop_type|lower }} crop classes; not a success chance. Raw score: {{ crop.raw_fit_score }}%.</span></div>
             </div>
             <div class="crop-details-col">
-              <div class="crop-headline"><h3 class="crop-name">{{ crop.crop }}</h3><div class="profit-highlight"><span class="profit-label">Base scenario net return</span><span class="profit-number dynamic-profit">₹{{ "{:,.0f}".format(crop.net_profit) }}</span><span class="profit-unit dynamic-unit">per hectare / {{ crop.return_period }}</span></div></div>
-              <div class="sensitivity-box"><strong>Net-return sensitivity:</strong> <span class="dynamic-range">₹{{ "{:,.0f}".format(crop.profit_low) }} to ₹{{ "{:,.0f}".format(crop.profit_high) }}</span><span>Price and yield ±20% together. {% if crop.profit_low < 0 %}The downside scenario makes a loss.{% endif %}</span></div>
+              <div class="crop-headline"><h3 class="crop-name">{{ crop.crop }}</h3><div class="profit-highlight"><span class="profit-label">Estimated profit per hectare</span><span class="profit-number per-ha-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="profit-unit">per hectare / {{ crop.return_period }}</span><div class="farm-total">Estimated farm total: <span class="dynamic-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="dynamic-unit">for 1 hectare / {{ crop.return_period }}</span></div></div></div>
+              {% if crop.near_break_even %}<p class="near-break-even"><strong>Near break-even.</strong> Base profit is less than 10% of total cost. Small changes in price or yield could erase it; do not treat this as a reliable earning forecast.</p>{% endif %}
+              <div class="sensitivity-box"><strong>Farm-total sensitivity:</strong> <span class="dynamic-range">₹{{ "{:,.2f}".format(crop.profit_low) }} to ₹{{ "{:,.2f}".format(crop.profit_high) }}</span><span>Price and yield ±20% together. {% if crop.profit_low < 0 %}The downside scenario makes a loss.{% endif %}</span></div>
               <div class="metrics-grid">
-                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">{{ crop.price_kind }}</span><span class="metric-value">₹{{ "{:,.0f}".format(crop.predicted_price) }} / qtl</span><span class="metric-sub">{{ crop.price_source }} · {{ crop.price_scope }}{% if crop.price_date %} · {{ crop.price_date }}{% endif %}</span><span class="metric-sub">Price scenario: ₹{{ "{:,.0f}".format(crop.price_low) }}-₹{{ "{:,.0f}".format(crop.price_high) }}/qtl</span><span class="metric-sub">Variety: {{ crop.price_variety }} · Grade: {{ crop.price_grade }}</span></div></div>
+                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">{{ crop.price_kind }}</span><span class="metric-value">₹{{ "{:,.2f}".format(crop.predicted_price) }} / qtl</span><span class="metric-sub">{{ crop.price_source }} · {{ crop.price_scope }}{% if crop.price_date %} · {{ crop.price_date }}{% endif %}</span><span class="metric-sub">Price scenario: ₹{{ "{:,.2f}".format(crop.price_low) }}-₹{{ "{:,.2f}".format(crop.price_high) }}/qtl</span><span class="metric-sub">Variety: {{ crop.price_variety }} · Grade: {{ crop.price_grade }}</span></div></div>
                 <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Reference yield</span><span class="metric-value">{{ crop.expected_yield }} qtl/ha</span><span class="metric-sub">Scenario: {{ crop.yield_low }}-{{ crop.yield_high }} qtl/ha</span></div></div>
-                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Gross revenue</span><span class="metric-value dynamic-revenue">₹{{ "{:,.0f}".format(crop.gross_revenue) }}</span><span class="metric-sub">Price × yield</span></div></div>
-                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Total cost including transport</span><span class="metric-value dynamic-cost">₹{{ "{:,.0f}".format(crop.total_cost) }}</span><span class="metric-sub">Cultivation <span class="dynamic-cultivation">₹{{ "{:,.0f}".format(crop.cultivation_cost) }}</span> + transport <span class="dynamic-transport">₹{{ "{:,.0f}".format(crop.transport_cost) }}</span></span></div></div>
+                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Farm gross revenue</span><span class="metric-value dynamic-revenue">₹{{ "{:,.2f}".format(crop.gross_revenue) }}</span><span class="metric-sub">Price × yield</span></div></div>
+                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Farm cost including transport</span><span class="metric-value dynamic-cost">₹{{ "{:,.2f}".format(crop.total_cost) }}</span><span class="metric-sub">Cultivation <span class="dynamic-cultivation">₹{{ "{:,.2f}".format(crop.cultivation_cost) }}</span> + transport <span class="dynamic-transport">₹{{ "{:,.2f}".format(crop.transport_cost) }}</span></span></div></div>
                 <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Base profit margin</span><span class="metric-value">{{ crop.profit_margin_pct }}%</span><span class="metric-sub">Net return / revenue</span></div></div>
-                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Base benefit-cost ratio</span><span class="metric-value">{{ crop.benefit_cost_ratio }}</span><span class="metric-sub">Revenue / total cost</span></div></div>
+                <div class="metric-tile"><div class="metric-meta"><span class="metric-label">Base benefit-cost ratio</span><span class="metric-value">{{ crop.benefit_cost_ratio }}</span><span class="metric-sub">Revenue / total cost</span><span class="metric-sub">Break-even price: ₹{{ "{:,.2f}".format(crop.break_even_price) }}/qtl at reference yield</span></div></div>
               </div>
               {% if crop.price_warnings %}<details class="price-review"><summary>Price quality and excluded quote details</summary><ul>{% for note in crop.price_warnings %}<li>{{ note }}</li>{% endfor %}</ul></details>{% endif %}
             </div>

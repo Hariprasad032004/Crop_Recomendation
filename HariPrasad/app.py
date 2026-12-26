@@ -51,20 +51,23 @@ MIN_RAW_FIT = 0.05  # Engineering screening rule, not a calibrated success proba
 
 # ---------- Core prediction logic ----------
 def calculate_profitability(ref_row, predicted_price):
-    yield_qha = ref_row['expected_yield_quintal_per_ha']
-    cost = ref_row['cost_of_cultivation_per_ha']
+    # Calculate from displayed inputs and rounded monetary components so the
+    # visible revenue minus visible costs reproduces the profit to the paise.
+    predicted_price = round(float(predicted_price), 2)
+    yield_qha = round(float(ref_row['expected_yield_quintal_per_ha']), 6)
+    cost = round(float(ref_row['cost_of_cultivation_per_ha']), 2)
     transport_per_q = ref_row['transport_cost_per_quintal']
-    transport_cost = transport_per_q * yield_qha
-    total_cost = cost + transport_cost
+    transport_cost = round(transport_per_q * yield_qha, 2)
+    total_cost = round(cost + transport_cost, 2)
 
-    gross_revenue = predicted_price * yield_qha
-    net_profit = gross_revenue - total_cost
+    gross_revenue = round(predicted_price * yield_qha, 2)
+    net_profit = round(gross_revenue - total_cost, 2)
     profit_margin = (net_profit / gross_revenue) * 100 if gross_revenue > 0 else 0
     bcr = gross_revenue / total_cost if total_cost > 0 else 0
 
     return {
         'predicted_price': round(predicted_price, 2),
-        'expected_yield': round(yield_qha, 2),
+        'expected_yield': yield_qha,
         'cultivation_cost': round(cost, 2),
         'transport_cost': round(transport_cost, 2),
         'total_cost': round(total_cost, 2),
@@ -190,7 +193,7 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
 
     results_df = pd.DataFrame(results)
     if not results_df.empty:
-        results_df = results_df.sort_values(by=['crop_type','price_basis','ranking_score','crop'],ascending=[True,True,False,True]).reset_index(drop=True)
+        results_df = results_df.sort_values(by=['crop_type','price_basis','net_profit','crop'],ascending=[True,True,True,True]).reset_index(drop=True)
         results_df.index += 1
     results_df.attrs.update(excluded=excluded,model_source=model_source,model_warning=model_warning,
                             min_raw_fit=MIN_RAW_FIT,year=current_year)
@@ -200,8 +203,14 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
 def result_groups(records):
     groups={}
     for row in records:
+        # Add display metadata without changing financial values in saved snapshots.
+        row = dict(row)
+        row['near_break_even'] = 0 < row['net_profit'] < row['total_cost'] * 0.10
+        row['break_even_price'] = round(row['total_cost'] / row['expected_yield'], 2) if row['expected_yield'] else 0
         key=(row['crop_type'],row['price_basis'])
         groups.setdefault(key,{'duration':key[0],'basis':key[1],'results':[]})['results'].append(row)
+    for group in groups.values():
+        group['results'].sort(key=lambda row: (row['net_profit'], row['crop']))
     return list(groups.values())
 
 
@@ -243,6 +252,12 @@ def render_data_page(district, weather_data=None, errors=None, message=None):
 # ---------- Routes ----------
 @app.route('/')
 def index():
+    form_data = dict(session.get('field_inputs', {}))
+    district = request.args.get('district')
+    if district in DISTRICT_PROFILES:
+        form_data.update(DISTRICT_PROFILES[district])
+        form_data.update(district=district, season=form_data.get('season', 'Kharif'),
+                         crop_type=form_data.get('crop_type', 'Annual'))
     return render_template('index.html',
                             crop_count=len(encoders['crop'].classes_),
                             districts=DISTRICTS,
@@ -251,7 +266,7 @@ def index():
                             water_sources=WATER_SOURCES,
                             agro_zones=AGRO_ZONES,
                             district_profiles=DISTRICT_PROFILES,
-                            form_data=session.get('field_inputs', {}), current_year=now_ist().year)
+                            form_data=form_data, current_year=now_ist().year)
 
 
 @app.get('/data')

@@ -6,6 +6,7 @@
   <title>Live Data &amp; Training &mdash; Karnataka Crop Advisor</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/premium.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/simple.css') }}">
 </head>
 <body>
   <header class="site-header">
@@ -15,7 +16,7 @@
         <div class="brand-text"><span class="brand-title">Crop Advisor</span><span class="brand-badge">Karnataka</span></div>
       </a>
       <div class="nav-actions">
-        <a href="/" class="btn btn-outline btn-sm">Field planner</a>
+        <a href="{{ url_for('index', district=district) }}" class="btn btn-outline btn-sm">Plan crops for {{ district }}</a>
         {% include 'account_nav.html' %}
       </div>
     </div>

@@ -77,9 +77,32 @@ class RankingTests(unittest.TestCase):
             rows=group['results']
             self.assertEqual(len({r['crop_type'] for r in rows}),1)
             self.assertEqual(len({r['price_basis'] for r in rows}),1)
-            self.assertEqual([r['ranking_score'] for r in rows],sorted([r['ranking_score'] for r in rows],reverse=True))
+            self.assertEqual([r['net_profit'] for r in rows],sorted([r['net_profit'] for r in rows]))
         annual=next(g for g in groups if g['duration']=='Annual' and g['basis']=='Reported market prices')
-        self.assertEqual(annual['results'][0]['crop'],'Maize')
+        self.assertEqual(annual['results'][0]['crop'],'Rice')
+        self.assertEqual(max(annual['results'],key=lambda r:r['ranking_score'])['crop'],'Maize')
+
+    def test_low_profit_is_flagged_not_inflated_and_displayed_math_agrees(self):
+        ref={'expected_yield_quintal_per_ha':10,'cost_of_cultivation_per_ha':10000,'transport_cost_per_quintal':100}
+        result=advisor.calculate_profitability(ref,1131.4)
+        self.assertEqual(result['net_profit'],314)
+        result.update(crop='Rice',crop_type='Annual',price_basis='Bundled model estimates')
+        row=advisor.result_groups([result])[0]['results'][0]
+        self.assertTrue(row['near_break_even'])
+        self.assertEqual(row['break_even_price'],1100)
+        self.assertEqual(row['net_profit'],314)
+        ref['expected_yield_quintal_per_ha']=23.892
+        result=advisor.calculate_profitability(ref,2113.55467)
+        self.assertEqual(result['gross_revenue'],round(result['predicted_price']*result['expected_yield'],2))
+        self.assertEqual(result['net_profit'],round(result['gross_revenue']-result['total_cost'],2))
+
+    def test_saved_group_sort_does_not_mutate_snapshot(self):
+        records=[dict(crop='Maize',crop_type='Annual',price_basis='Model',net_profit=2000,total_cost=50000,expected_yield=10),
+                 dict(crop='Rice',crop_type='Annual',price_basis='Model',net_profit=314,total_cost=50000,expected_yield=10)]
+        group=advisor.result_groups(records)[0]
+        self.assertEqual([row['crop'] for row in group['results']],['Rice','Maize'])
+        self.assertEqual(records[0]['crop'],'Maize')
+        self.assertNotIn('near_break_even',records[0])
 
     def test_loss_and_out_of_range_fallback_are_excluded(self):
         fake=FixtureClassifier(distribution(Coffee=1))

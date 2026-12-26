@@ -226,14 +226,13 @@ function initResultsCalculator() {
   if (!slider || !input || !cropCards.length) return;
 
   function updateCalculations(scale) {
-    scale = Math.min(25, Math.max(0.1, parseFloat(scale) || 1));
 
     // 1 ha = 2.47105 acres
     const acres = (scale * 2.47105).toFixed(2);
     if (acreText) acreText.textContent = `${acres} Acres`;
 
     const formatCurrency = (amount) => {
-      return '₹' + Math.round(amount).toLocaleString('en-IN');
+      return '₹' + amount.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
     };
 
     cropCards.forEach((card) => {
@@ -260,23 +259,32 @@ function initResultsCalculator() {
       const rangeEl = card.querySelector('.dynamic-range');
       if (rangeEl) rangeEl.textContent = `${formatCurrency(Number(card.dataset.profitLow) * scale)} to ${formatCurrency(Number(card.dataset.profitHigh) * scale)}`;
       if (unitEl) {
-        unitEl.textContent = `${scale === 1 ? 'per hectare' : `for ${scale} hectare(s)`} / ${card.dataset.returnPeriod}`;
+        unitEl.textContent = `for ${scale} hectare(s) / ${card.dataset.returnPeriod}`;
       }
     });
   }
 
   slider.addEventListener('input', (e) => {
     input.value = e.target.value;
-    updateCalculations(e.target.value);
+    input.dispatchEvent(new Event('input'));
   });
 
   input.addEventListener('input', (e) => {
-    if (e.target.value === '') return;
-    const val = Math.min(25, Math.max(0.1, parseFloat(e.target.value) || 1));
-    input.value = val;
+    const val = input.valueAsNumber;
+    const valid = input.value !== '' && Number.isFinite(val) && input.checkValidity();
+    input.setAttribute('aria-invalid', String(!valid));
+    document.getElementById('areaError').hidden = valid;
+    if (!valid) return; // Keep the last valid totals while a number is being typed.
     slider.value = val;
     updateCalculations(val);
   });
+  document.querySelectorAll('[data-area-step]').forEach(button => button.addEventListener('click', () => {
+    const current = Number.isFinite(input.valueAsNumber) ? input.valueAsNumber : Number(slider.value);
+    input.value = Math.min(Number(input.max), Math.max(Number(input.min),
+      Math.round((current + Number(button.dataset.areaStep)) * 10) / 10));
+    input.dispatchEvent(new Event('input'));
+  }));
+  updateCalculations(Number(input.value));
 }
 
 /**
@@ -335,10 +343,11 @@ function initRankingViews() {
   const select = document.getElementById('rankingView');
   if (!select) return;
   select.addEventListener('change', () => {
-    const key = { balanced: 'rankingScore', fit: 'fit', profit: 'netProfit' }[select.value];
+    const key = { balanced: 'rankingScore', fit: 'fit', profit_desc: 'netProfit', profit_asc: 'netProfit' }[select.value];
+    const direction = select.value === 'profit_asc' ? 1 : -1;
     document.querySelectorAll('.crop-ranking-group .crop-cards-container').forEach(container => {
       const cards = Array.from(container.querySelectorAll('.crop-result-card'));
-      cards.sort((a, b) => Number(b.dataset[key]) - Number(a.dataset[key]) || a.dataset.crop.localeCompare(b.dataset.crop));
+      cards.sort((a, b) => direction * (Number(a.dataset[key]) - Number(b.dataset[key])) || a.dataset.crop.localeCompare(b.dataset.crop));
       cards.forEach((card, i) => {
         card.querySelector('.group-rank').textContent = i + 1;
         container.appendChild(card);
