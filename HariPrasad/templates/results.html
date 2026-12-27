@@ -63,6 +63,15 @@
             </div>
             <div class="crop-details-col">
               <div class="crop-headline"><h3 class="crop-name">{{ crop.crop }}</h3><div class="profit-highlight"><span class="profit-label">Estimated profit per hectare</span><span class="profit-number per-ha-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="profit-unit">per hectare / {{ crop.return_period }}</span><div class="farm-total">Estimated farm total: <span class="dynamic-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="dynamic-unit">for 1 hectare / {{ crop.return_period }}</span></div></div></div>
+              {% if crop.price_basis == 'Reported market prices' %}
+              <p class="{{ 'near-break-even' if crop.older_quote or crop.refresh_notes else 'comparison-note' }}">
+                <strong>{{ 'Old data' if crop.older_quote or crop.refresh_notes else 'Reported quote' }} · {{ crop.price_date }}</strong>
+                {{ crop.price_scope }}{% if crop.market_names %} · {{ crop.market_names }}{% endif %}
+              </p>
+              {% elif crop.price_basis == 'Bundled model estimates' %}
+              <p class="comparison-note"><strong>Model estimate only.</strong> No eligible market price was used for {{ crop.crop }}.</p>
+              {% endif %}
+              {% if crop.refresh_notes %}<p class="comparison-note">{{ crop.refresh_notes|join(' ') }}</p>{% endif %}
               {% if crop.near_break_even %}<p class="near-break-even"><strong>Near break-even.</strong> Base profit is less than 10% of total cost. Small changes in price or yield could erase it; do not treat this as a reliable earning forecast.</p>{% endif %}
               <p class="comparison-note">{{ crop.economics_scope|default('Statewide reference estimate; fixed crop yield and cultivation cost.') }}</p>
               {% if crop.high_return_review %}<p class="financial-review-note"><strong>High-return review needed.</strong> Net return exceeds twice the reference total cost. Confirm the local sale price, yield unit and complete farm budget before relying on this figure.</p>{% endif %}

@@ -32,8 +32,10 @@ No factor-of-ten arithmetic error was found. The result depends on an unverified
 
 ## Feed and history checks
 
-- The latest archived daily payload contains **63 raw rows, 23 recognized rows and 40 unmatched commodity rows**. The original screen admitted 18; policy version 2 additionally excludes the one recognized Rice quote because its yield basis is unresolved. The refreshed cached diagnostic therefore shows 17 usable rows. The feed diagnostics name unmatched commodities/districts and every drop or screening reason. Paddy remains separate from Rice rather than being silently aliased.
-- Raw records and rejection diagnostics are retained even when no records match. HTTP failures retain the previous cache and are recorded separately with the attempt time. The live public proxy returned **HTTP 530** during verification.
+- The **26 December** Karnataka archive had 63 rows. Of those, 38 had unmatched commodity names and 2 were paddy with an unresolved yield basis. We recognized 23 and accepted 19 after screening. The log keeps names, districts and reasons for exclusions. Processed pulses and seed products stay distinct from raw grain.
+- Two Kundapura dry Arecanut varieties passed screening separately. The identified Agmarknet feed declared rupees per quintal and the [official DMI table, Annexure I](https://sansad.in/getFile/lsapps/loksabhaquestions/annex/189/AU435_Q2doQw.pdf?source=lsapps#page=3) reports Arecanut for Udupi on this basis. Ambiguous Coconut remains excluded.
+- At **12:56 IST on 27 December**, the public feed recovered after earlier HTTP 530 failures. It returned one Kustagi APMC Foxtail Millet quote in Koppal at ₹4,144/q. This is a display-only observation. Udupi weather also refreshed. The planner retained the dated 26 December statewide Moong and Urad quotes, yielding **₹6,189.82/ha** and **₹17,105.27/ha**. Ragi and Rice used low-confidence model prices, yielding **₹42,297.65/ha** and **−₹844.01/ha**. These are Kharif annual estimates with statewide reference costs and yields.
+- Failed requests and successful reports with no usable prices are logged separately. The Live data page and crop cards show the age and source of saved prices. The monthly method is inactive. A release selecting persistence labels the previous month's observed price explicitly.
 - No `DATA_GOV_IN_API_KEY` was configured in the process or user environment. The keyed URL, normalization and credential-free saved metadata were tested with a fixture; a real keyed request still requires the user's key. Do not paste that key into a report or commit it.
 - Monthly requests now use exponential retry delays, `Retry-After`, a paced worker, per-request checkpoints and a stop after three consecutive failures. Rerunning reuses completed historical reports and resumes missing ones. A partial current-month snapshot is refreshed after that month closes.
 - The resumed run completed **161/161 reports, zero missing, zero errors**, producing **6,220 archived district-month rows**. This does not mean every report contains usable records.
@@ -50,7 +52,7 @@ Both round to 89.64%. Their record IDs and evaluation years are disjoint. New ru
 
 ## Validation and local run
 
-The full regression suite passed **61 tests**; 27 affected checks also passed after the final storage-path and feed-screening changes. The Chrome journey passed registration, login/logout, comparison training/charts, crop presets, price grouping, area scaling, saved reports, Rice MSP disclosure, mobile overflow and JavaScript-error checks. A separate 186 district/season/duration audit found no arithmetic or ordering errors.
+The full regression suite passed **65 tests**. The Chrome journey passed registration, login/logout, comparison training/charts, crop presets, price grouping, area scaling, saved reports, Rice MSP disclosure, mobile overflow and JavaScript-error checks. A separate audit of 279 district, season and duration combinations (860 crop results) found no arithmetic or ordering errors.
 
 The copied virtual environments referred to a missing Python installation. Use the repaired `.venv-local` environment from the repository root:
 

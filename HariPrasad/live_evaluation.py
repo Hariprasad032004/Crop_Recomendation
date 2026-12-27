@@ -35,8 +35,9 @@ def snapshot_inputs(destination, refresh=False, progress=lambda message:None):
     if refresh:
         progress('Fetching daily prices into the evaluation snapshot…')
         try:
-            refresh_daily(force=True,root=root)
-            refresh_report['daily']='fresh fetch'
+            result=refresh_daily(force=True,root=root) or {}
+            refresh_report['daily']=('No new eligible prices. Previous snapshot retained.'
+                                      if result.get('refresh_status') else 'fresh fetch')
         except Exception as exc:
             refresh_report['daily']='refresh failed; cached snapshot retained'
             refresh_report['errors'].append('Daily prices: '+str(exc))

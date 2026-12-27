@@ -124,8 +124,9 @@ class CropAdvisorTests(unittest.TestCase):
                 'precipitation': 0, 'wind_speed_10m': 4
             }, 'forecast': [], 'stale': False
         }
-        with patch('app.weather', return_value=weather_data):
+        with patch('app.weather', return_value=weather_data), patch('app.refresh_daily') as auto_fetch:
             page = self.client.get('/data')
+        auto_fetch.assert_called_once_with()
         self.assertEqual(page.status_code, 200)
         self.assertIn(b'Live data &amp; training', page.data)
 
@@ -136,6 +137,15 @@ class CropAdvisorTests(unittest.TestCase):
         self.assertIn(b'Live data refresh completed.', response.data)
         weather_fetch.assert_called_once_with('Udupi', force=True)
         price_fetch.assert_called_once_with(force=True)
+
+    def test_stale_weather_does_not_report_a_successful_refresh(self):
+        self.register()
+        with patch('app.weather',return_value={'stale':True,'current':{},'warning':'Earlier weather only'}), \
+             patch('app.refresh_daily',return_value={'refresh_status':'no_matches'}):
+            page=self.post('/data/refresh',{'district':'Udupi'})
+        self.assertNotIn(b'Live data refresh completed.',page.data)
+        self.assertIn(b'No new eligible prices',page.data)
+        self.assertIn(b'Old weather data',page.data)
 
     def test_live_market_quote_is_used_for_profit_estimate(self):
         profile = DISTRICT_PROFILES['Udupi']

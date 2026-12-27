@@ -26,7 +26,7 @@ To reproduce from PowerShell:
 .\.venv-local\Scripts\python.exe HariPrasad\comparison.py --refresh-live
 ```
 
-The initial December 26, 2026 run evaluated 8,000 labelled rows, with 1,114 rows held out in 2026. Test accuracies: Random Forest 89.68%, Logistic Regression 87.25%, Extra Trees 86.80%. The refreshed monthly-history evaluation contains 2,668 usable examples across 17 crops and 31 districts; the selected last-month baseline's held-out MAE was ₹490.26/quintal across 719 examples. These are run-specific results, not promises for future data. The history refresh retrieved 161/161 reports. Udupi Moong and Urad examples using the reviewed statewide quoted prices are reported as ₹6,189.82 and ₹17,105.27 per hectare, respectively; those quotes are statewide rather than Udupi observations.
+The December 27, 2026 run evaluated 8,000 labelled rows, with 1,114 rows held out in 2026. Test accuracies: Random Forest 90.22%, Logistic Regression 87.25%, Extra Trees 86.80%. The refreshed monthly-history evaluation contains 2,668 usable examples across 17 crops and 31 districts; the selected last-month baseline's held-out MAE was ₹490.26/quintal across 719 examples. These are run-specific results, not promises for future data. The history refresh retrieved 161/161 reports. Udupi Moong and Urad examples using the reviewed statewide quoted prices are reported as ₹6,189.82 and ₹17,105.27 per hectare, respectively; those quotes are statewide rather than Udupi observations.
 
 ## Run locally on Windows
 
@@ -67,7 +67,7 @@ Perennial figures describe a mature plantation's reference harvest. They are not
 `price_policy.py` contains reviewable per-crop INR/quintal bounds. These are deliberately broad engineering guards, **not official current market ranges or MSPs**. Passing a bound does not verify a price. Relevant strict examples: Arecanut 10,000-100,000; mass-priced dehusked Coconut 1,000-12,000 INR/quintal. Change the policy only with product- and unit-specific evidence.
 
 - Explicit mass units are converted (kg ×100, tonne ÷10, quintal unchanged). Count/bag/unknown units are not converted by guessing a weight.
-- Arecanut, Coconut and Coffee require a record-level mass unit and a recognized product form. A dataset-wide “quintal” note does not resolve known product ambiguity. Husk/fresh/unknown arecanut and unspecified/count-based coconut are excluded from calculations.
+- Coconut and Coffee require a record-level mass unit and a recognized form. Dry Arecanut can also use the identified Agmarknet feed's declared INR/quintal unit, supported by the [DMI table for Udupi](https://sansad.in/getFile/lsapps/loksabhaquestions/annex/189/AU435_Q2doQw.pdf?source=lsapps#page=3). Unknown forms, husk, fresh nuts and ambiguous or count-based Coconut stay excluded.
 - Regular crop quotes can retain a declared dataset unit or legacy-cache assumption, with a low-confidence warning. Legacy caches are re-screened at read time; old `unit=INR/quintal` fields cannot bypass strict product rules.
 - Quotes are aggregated only within one commodity/variety/grade group. On the latest eligible date, choose the most represented group, with a deterministic lexical tie-break. Other varieties are not averaged into it.
 - Prefer eligible district quotes, otherwise disclose a Karnataka fallback. A rejected row is still visible on the data page with reasons. Recent means at most seven days old.
@@ -95,7 +95,11 @@ The selected season affects model inputs but does not turn a current quote into 
 
 ## Live data and training
 
-Sign in and open **Live data** to fetch modelled Open-Meteo weather and reported mandi prices. The keyed daily source uses `DATA_GOV_IN_API_KEY`; without it the configured public proxy is used. Caches and archived public observations live under `HariPrasad/data/live/`.
+Sign in and open **Live data** to check both Open-Meteo weather and reported mandi prices. **Fetch latest data** bypasses the normal cache. Daily reports and modelled weather can succeed independently. A successful report with no eligible crops keeps the prior quotes and their original dates. Quotes older than seven days expire. The district table, other Karnataka markets and observations outside the planner are separate.
+
+For direct data.gov.in access, set `DATA_GOV_IN_API_KEY` in the server environment or an ignored `.env` file at the repository root or inside `HariPrasad`. Keep the key private. Without a key the public proxy is used. Caches and public observations live under `HariPrasad/data/live/`. Automatic refresh checks wait five minutes after a mandi failure and fifteen minutes after an empty or ineligible report. The latest diagnostics list raw counts, unmatched names, pending paddy products and screening reasons.
+
+The monthly benchmark remains inactive in the planner. In a release that selects persistence, the displayed price is the last completed month's observation. For a dated Udupi walkthrough and price checks see [Economics and data review](HariPrasad/ECONOMICS_REVIEW.md).
 
 Current weather is **not automatically written into climate-average inputs**. In particular, current/weekly rain cannot stand in for the training dataset's rainfall total. Weather prefill needs a defined, matching aggregation period and suitable history; that enhancement remains deferred.
 

@@ -127,6 +127,7 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
 
     results = []
     field_fit = []
+    refresh_notes = data_warnings(district)
     current_year = now_ist().year
     for idx, crop_enc, crop_name in zip(top_indices, suitable_crops_encoded, suitable_crop_names):
         ref_row = crop_reference[crop_reference['crop_encoded'] == crop_enc].iloc[0]
@@ -194,8 +195,11 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
         profit_info['price_variety'] = price_data.get('price_variety','Unspecified')
         profit_info['price_grade'] = price_data.get('price_grade','Unspecified')
         profit_info['price_warnings'] = price_notes + price_data.get('price_warnings',[])
-        profit_info['price_warnings'] = sorted(set(profit_info['price_warnings'] +
-                                                   data_warnings(district)))
+        profit_info['refresh_notes'] = refresh_notes
+        profit_info['price_fetched_at'] = price_data.get('price_fetched_at','')
+        profit_info['market_names'] = price_data.get('market_names','')
+        profit_info['older_quote'] = price_data.get('quote_age_days',0)>0
+        profit_info['price_warnings'] = sorted(set(profit_info['price_warnings'] + refresh_notes))
         profit_info['economics_scope'] = 'Statewide reference estimate; yield and cultivation cost are fixed per crop across districts.'
         profit_info['economics_source'] = 'Supplied crop_reference.csv; farm budgets and product basis are not independently verified.'
         profit_info['msp_comparison'] = msp_comparison(crop_name, profit_info['predicted_price'],
@@ -244,15 +248,13 @@ init_comparison(app)
 
 def render_data_page(district, weather_data=None, errors=None, message=None):
     daily = read_json(DATA / 'daily_prices.json', {})
-    monthly = read_json(DATA / 'monthly_prices.json', {})
     last_fetch = read_json(DATA / 'last_fetch.json', {})
     daily_records = daily.get('records', []) if isinstance(daily, dict) else []
-    monthly_records = monthly.get('records', []) if isinstance(monthly, dict) else []
     daily_records = review_daily_rows(daily_records)
     district_prices = [row for row in daily_records if row.get('district') == district]
-    if not district_prices:
-        district_prices = daily_records
-    district_prices = sorted(district_prices, key=lambda row: row.get('date', ''), reverse=True)[:12]
+    other_prices = sorted((row for row in daily_records if row.get('district') != district),
+                          key=lambda row: row.get('date',''), reverse=True)
+    district_prices = sorted(district_prices, key=lambda row: row.get('date', ''), reverse=True)
 
     model_folder = active_folder()
     model_metrics = read_json(model_folder / 'market_metrics.json', {}) if model_folder else {}
@@ -262,8 +264,9 @@ def render_data_page(district, weather_data=None, errors=None, message=None):
         districts=DISTRICTS,
         district=district,
         weather_data=weather_data,
-        daily_prices=district_prices,
-        daily_status=data_status['daily'],
+        daily_prices=district_prices, other_prices=other_prices,
+        quote_total=len(daily_records), usable_total=sum(r['quality']['eligible'] for r in daily_records),
+        daily_status={k:v for k,v in daily.items() if k!='records'},
         daily_diagnostics=read_json(DATA/'daily_diagnostics.json',daily.get('diagnostics',{})),
         daily_attempt=read_json(DATA/'daily_last_attempt.json',{}),
         monthly_records=data_status['monthly_records'],
@@ -309,7 +312,12 @@ def live_data_page():
     except DataUnavailable as exc:
         app.logger.warning('Live weather fetch failed for %s: %s', district, exc)
         weather_data = None
-        errors.append(str(exc))
+        errors.append('Weather unavailable. ' + str(exc))
+    try:
+        refresh_daily()
+    except DataUnavailable as exc:
+        # The market panel displays the timestamped failure alongside saved prices.
+        app.logger.warning('Automatic mandi price refresh failed: %s', exc)
     return render_data_page(district, weather_data=weather_data, errors=errors)
 
 
@@ -329,12 +337,19 @@ def refresh_live_data():
         app.logger.warning('Live weather refresh failed for %s: %s', district, exc)
         errors.append('Weather: ' + str(exc))
     try:
-        refresh_daily(force=True)
+        market = refresh_daily(force=True)
     except DataUnavailable as exc:
         app.logger.warning('Mandi price refresh failed: %s', exc)
         errors.append('Mandi prices: ' + str(exc))
 
-    message = 'Live data refresh completed.' if not errors else None
+    message = None
+    if not errors:
+        if market.get('refresh_status') in ('no_matches','no_eligible'):
+            message = 'Mandi report received. No new eligible prices for the planner.'
+        elif not weather_data.get('stale'):
+            message = 'Live data refresh completed.'
+        else:
+            message = 'Mandi report received. Weather is from an earlier update.'
     return render_data_page(district, weather_data=weather_data, errors=errors, message=message)
 
 

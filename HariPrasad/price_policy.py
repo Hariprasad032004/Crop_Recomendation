@@ -1,8 +1,8 @@
 """Conservative quote screening, not an authoritative price or MSP catalogue.
 
 Bounds are broad, reviewable engineering guards in INR/quintal. Passing them
-does not prove product equivalence. Nuts require record-level mass units and a
-recognized product; count-based prices cannot be converted without weight data.
+does not prove product equivalence. Nuts require a recognized product and a
+record-level mass unit or the documented Agmarknet dry Arecanut exception.
 """
 import math
 import re

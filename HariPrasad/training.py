@@ -208,6 +208,11 @@ def predict_month(crop,district,root=DATA):
          'month_cos':float(np.cos(2*np.pi*current.month/12))}
     price=float(bundle['model'].predict(pd.DataFrame([row])[FEATURES])[0]) if bundle['selected']=='random_forest' else past[0]
     if price_problem(crop,price): return None
+    if bundle['selected']=='last_month_baseline':
+        return dict(price=price,price_kind="Last completed month's price",price_basis='Last-month prices',
+                    price_source='Agmarknet monthly wholesale average',price_confidence='Low confidence',
+                    price_date=str(current-1),price_scope=district,price_status='historical',
+                    price_warnings=['Historical district average. The harvest sale price may differ.'])
     return {'price':price,'price_kind':'Full-month forecast','price_source':'API-trained Random Forest' if bundle['selected']=='random_forest' else 'Validated last-month baseline',
             'price_basis':'Monthly forecasts','price_confidence':'Low confidence',
             'price_warnings':['Monthly aggregate; product/grade equivalence and forecast uncertainty are unverified.'],

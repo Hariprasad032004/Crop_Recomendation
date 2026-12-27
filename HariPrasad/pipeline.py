@@ -15,7 +15,9 @@ def fetch_all(history=True,force=False,progress=lambda text:print(text,flush=Tru
     for label,operation in operations:
         progress('Fetching '+label+'...')
         try:
-            result=operation();results[label]={'status':'ok','fetched_at':result['fetched_at']}
+            result=operation()
+            results[label]={'status':'stale' if result.get('stale') else result.get('refresh_status','ok'),
+                            'fetched_at':result.get('fetched_at')}
         except Exception as exc:
             results['errors'].append(f'{label}: {exc}');progress(str(exc))
     today=now_ist()

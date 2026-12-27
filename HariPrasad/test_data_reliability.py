@@ -37,7 +37,8 @@ class FeedReliabilityTests(unittest.TestCase):
             path=Path(folder)/'daily_prices.json'
             live.save_json(path,{'records':['existing']})
             with patch('live_data.fetch_json',return_value={'records':[self.row(commodity='Unknown')]}):
-                with self.assertRaises(live.DataUnavailable): live.refresh_daily(force=True,root=folder)
+                result=live.refresh_daily(force=True,root=folder)
+                self.assertEqual(result['refresh_status'],'no_matches')
             self.assertEqual(live.read_json(path),{'records':['existing']})
             self.assertEqual(live.read_json(Path(folder)/'daily_diagnostics.json')['raw_record_count'],1)
             self.assertEqual(len(list((Path(folder)/'raw').glob('daily_*.json'))),1)
@@ -50,6 +51,47 @@ class FeedReliabilityTests(unittest.TestCase):
             self.assertIn('api-key=fixture-key',fetch.call_args.args[0])
             self.assertTrue(result['diagnostics']['keyed_provider'])
             self.assertNotIn('fixture-key',json.dumps(result))
+
+    def test_unsupported_crop_is_display_only_and_keeps_the_previous_dates(self):
+        with tempfile.TemporaryDirectory() as folder, patch('live_data.configured_api_key',return_value=''):
+            record=self.row(commodity='Foxtail Millet(Navane)',district='Koppal')
+            old=self.row(arrival_date=(now_ist().date()-timedelta(days=1)).isoformat())
+            with patch('live_data.fetch_json',side_effect=[{'data':[old]},{'data':[record]}]) as fetch:
+                previous=live.refresh_daily(True,folder)
+                latest=live.refresh_daily(True,folder)
+                live.refresh_daily(False,folder)
+            self.assertEqual(fetch.call_count,2)
+            self.assertEqual(latest['fetched_at'],previous['fetched_at'])
+            self.assertEqual(latest['refresh_status'],'no_matches')
+            self.assertEqual(live.quote('Onion','Udupi',folder)['quote_age_days'],1)
+            self.assertIsNone(live.quote('Ragi','Udupi',folder))
+            audit=live.read_json(Path(folder)/'daily_diagnostics.json')
+            self.assertEqual(audit['other_quotes'][0]['district'],'Koppal')
+
+    def test_no_eligible_or_invalid_feed_preserves_prices(self):
+        with tempfile.TemporaryDirectory() as folder, patch('live_data.configured_api_key',return_value=''):
+            with patch('live_data.fetch_json',side_effect=[{'data':[self.row()]},
+                    {'data':[self.row(commodity='Rice')]},{'error':'service temporarily unavailable'}]):
+                live.refresh_daily(True,folder)
+                self.assertEqual(live.refresh_daily(True,folder)['refresh_status'],'no_eligible')
+                with self.assertRaises(live.DataUnavailable):
+                    live.refresh_daily(True,folder)
+            self.assertEqual(live.quote('Onion','Belagavi',folder)['price'],1500)
+            self.assertIn('failed',live.data_warnings('Udupi',folder)[0])
+
+    def test_agmarknet_arecanut_and_paddy_are_screened_separately(self):
+        records=[self.row(commodity='Arecanut',variety='Hale Chali',unit=None,
+                   min_price=35000,modal_price=43500,max_price=44500),
+                 self.row(commodity='Coconut',variety='Without Husk',unit=None),
+                 self.row(commodity='Paddy(Dhan)(Common)'),self.row(commodity='Paddy(Common)')]
+        audit={}
+        raw={'data':records,'meta':{'source':{'url':live.AGMARKNET_RESOURCE},'note':'Rupees a quintal'}}
+        rows,_=live.normalize_daily(raw,diagnostics=audit)
+        self.assertTrue(rows[0]['quality']['eligible'])
+        self.assertFalse(rows[1]['quality']['eligible'])
+        self.assertEqual(audit['drop_reasons']['unverified_paddy_yield_mapping'],2)
+        records[0]['unit']='per bag'
+        self.assertFalse(live.normalize_daily(raw)[0][0]['quality']['eligible'])
 
     def test_retry_after_and_backoff(self):
         response=MagicMock()

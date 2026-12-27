@@ -65,7 +65,7 @@
               <p>Temperature: {{ weather_data.current.temperature_2m }} °C</p>
               <p>Relative humidity: {{ weather_data.current.relative_humidity_2m }}%</p>
               <p>Precipitation: {% if weather_data.current.precipitation is not none %}{{ weather_data.current.precipitation }} mm{% else %}N/A{% endif %}</p>
-              {% if weather_data.stale %}<p class="alert alert-error">{{ weather_data.warning }}</p>{% endif %}
+              {% if weather_data.stale %}<p class="near-break-even"><strong>Old weather data.</strong> {{ weather_data.warning }}</p>{% endif %}
               <p><a href="{{ weather_data.source_url }}" target="_blank" rel="noopener noreferrer">Source: {{ weather_data.source }}</a></p>
               <p>{{ weather_data.location_note }}</p>
               {% if weather_data.forecast %}
@@ -85,38 +85,54 @@
         <section class="form-card">
           <div class="card-header"><div class="card-header-text"><h2>Mandi price data</h2><p>Daily reported prices are not live exchange ticks.</p></div></div>
           <div class="card-body">
-            {% if daily_status %}
-              <p>Source: {{ daily_status.source|default('Not fetched yet') }}</p>
-              <p>Fetched: {{ daily_status.fetched_at|default('Not fetched yet') }}</p>
-              <p>Latest report date: {{ daily_status.latest_date|default('N/A') }}</p>
-              <p>Cached daily records: {{ daily_prices|length }} shown</p>
-              {% if daily_status.possibly_truncated %}<p class="alert alert-error">The provider reports more rows than were returned. This feed is incomplete.</p>{% endif %}
-              {% if daily_prices %}
-              <div class="table-wrap">
-                <table>
-                  <thead><tr><th>Crop</th><th>Market</th><th>Modal price</th><th>Report date</th></tr></thead>
-                  <tbody>
-                    {% for row in daily_prices %}
-                    <tr><td>{{ row.crop }}<br><small>{{ row.variety }} · {{ row.grade }}</small></td><td>{{ row.market }} ({{ row.district }})</td><td>₹{{ "{:,.0f}".format(row.modal_price) }} / {{ row.unit }}<br><strong>{{ 'Eligible for screening' if row.quality.eligible else 'Excluded from calculations' }}</strong>{% for issue in row.quality.issues %}<br><small>{{ issue }}</small>{% endfor %}{% for note in row.quality.warnings %}<br><small>{{ note }}</small>{% endfor %}</td><td>{{ row.date }}</td></tr>
-                    {% endfor %}
-                  </tbody>
-                </table>
-              </div>
-              {% else %}
-              <p>No daily price records are cached yet.</p>
+            {% if daily_attempt %}
+              <p>Last check · {{ daily_attempt.attempted_at[:19]|replace('T',' ') }} IST · {{ daily_attempt.source }}</p>
+              {% if daily_attempt.status == 'failed' %}
+              <p class="alert alert-error"><strong>Market update unavailable.</strong> {{ daily_attempt.error }}</p>
+              {% elif daily_attempt.status in ['no_matches','no_eligible'] %}
+              <p class="near-break-even"><strong>Report received.</strong> No new eligible prices for supported crops. Earlier quotes keep their original dates and expire after seven days.</p>
               {% endif %}
-              <p>{{ daily_status.scope|default('Availability depends on the reporting market and crop.') }}</p>
-            {% else %}
-              <p>No mandi records have been fetched yet.</p>
             {% endif %}
-            {% if daily_attempt and daily_attempt.status == 'failed' %}<p class="alert alert-error">Latest attempt {{ daily_attempt.attempted_at }}: {{ daily_attempt.error }} Cached quotes below retain their original dates.</p>{% endif %}
+            {% if daily_diagnostics.other_quotes %}
+              <h3>Other Karnataka observations</h3>
+              <p>Outside the planner's crop or product coverage. Excluded from returns.</p>
+              {% for row in daily_diagnostics.other_quotes %}
+              <p><strong>{{ row.commodity }} · ₹{{ "{:,.2f}".format(row.price) }}/q</strong><br>{{ row.market }} ({{ row.district }}) · {{ row.date }}</p>
+              {% endfor %}
+            {% endif %}
+            {% if daily_status %}
+              <h3>Saved market quotes</h3>
+              <p>{{ daily_status.source }} · fetched {{ daily_status.fetched_at[:19]|replace('T',' ') }} IST</p>
+              <p>{{ usable_total }} of {{ quote_total }} Karnataka records currently pass screening.</p>
+              {% if daily_status.possibly_truncated %}<p>Some records were omitted by the provider.</p>{% endif %}
+              {% macro quote_table(rows) %}
+              <div class="table-wrap"><table>
+                <thead><tr><th>Crop and variety</th><th>Market</th><th>Modal price</th><th>Report date</th></tr></thead>
+                <tbody>{% for row in rows %}
+                  <tr><td>{{ row.crop }}<br><small>{{ row.variety }} · {{ row.grade }}</small></td>
+                  <td>{{ row.market }} ({{ row.district }})</td>
+                  <td>₹{{ "{:,.2f}".format(row.modal_price) }} / {{ 'q' if row.unit == 'INR/quintal' else row.unit }}<br>
+                  <strong>{{ 'Eligible' if row.quality.eligible else 'Excluded from calculations' }}</strong>
+                  {% for issue in row.quality.issues %}<br><small>{{ issue }}</small>{% endfor %}
+                  {% if row.quality.warnings %}<details><summary>Unit and quality</summary>{{ row.quality.warnings|join(' ') }}</details>{% endif %}</td>
+                  <td>{{ row.date }}</td></tr>
+                {% endfor %}</tbody></table></div>
+              {% endmacro %}
+              <h3>{{ district }} markets</h3>
+              {% if daily_prices %}{{ quote_table(daily_prices) }}{% else %}<p>No records from {{ district }} in this report.</p>{% endif %}
+              {% if other_prices %}<details><summary>Other Karnataka districts ({{ other_prices|length }})</summary>
+              <p>These can supply a statewide fallback when a crop lacks a usable local quote.</p>
+              {{ quote_table(other_prices) }}</details>{% endif %}
+            {% else %}
+              <p>No saved prices are available. The planner can still show low-confidence model estimates.</p>
+            {% endif %}
             {% if daily_diagnostics %}
-            <details open><summary>Latest feed diagnostics · {{ daily_diagnostics.source }}</summary>
+            <details><summary>Latest feed diagnostics · {{ daily_diagnostics.source }}</summary>
               <p>{{ daily_diagnostics.fetched_at }} · {{ 'data.gov.in key used' if daily_diagnostics.keyed_provider else 'Public proxy; no data.gov.in key configured' }}</p>
               <p>Raw: {{ daily_diagnostics.raw_record_count }} · Recognized: {{ daily_diagnostics.normalized_record_count }} · Usable at screening: {{ daily_diagnostics.eligible_record_count }} · Dropped: {{ daily_diagnostics.dropped_record_count }}</p>
               {% if daily_diagnostics.screened_at %}<p>Screened: {{ daily_diagnostics.screened_at }} · policy {{ daily_diagnostics.policy_version }}</p>{% endif %}
               <ul>{% for reason,count in daily_diagnostics.drop_reasons.items() %}{% if count %}<li>{{ reason|replace('_',' ') }}: {{ count }}</li>{% endif %}{% endfor %}</ul>
-              {% for label,values in [('Unmatched commodities',daily_diagnostics.unmatched_commodities),('Unmatched districts',daily_diagnostics.unmatched_districts),('Screening exclusions',daily_diagnostics.screening_reasons)] %}
+              {% for label,values in [('Unmatched commodities',daily_diagnostics.unmatched_commodities),('Paddy awaiting yield verification',daily_diagnostics.unresolved_products),('Unmatched districts',daily_diagnostics.unmatched_districts),('Screening exclusions',daily_diagnostics.screening_reasons)] %}
               {% if values %}<p><strong>{{ label }}</strong></p><ul>{% for name,count in values.items() %}<li>{{ name }}: {{ count }}</li>{% endfor %}</ul>{% endif %}{% endfor %}
             </details>{% endif %}
           </div>
@@ -135,14 +151,14 @@
             <p>Held-out test MAE: ₹{{ "{:,.2f}".format(model_metrics.test_selected.mae_inr_quintal) }}/quintal</p>
             {% endif %}
           {% else %}
-            <p>No trained live-price model is active yet. Fetch historical data and run the training command below.</p>
+            <p>Monthly pricing is inactive. The planner uses screened mandi quotes or low-confidence model estimates. The last-month benchmark is evaluated separately.</p>
           {% endif %}
           {% if last_fetch.errors %}
             <details><summary>Last history fetch: {{ last_fetch.errors|length }} issue(s)</summary><ul>{% for error in last_fetch.errors %}<li>{{ error }}</li>{% endfor %}</ul></details>
           {% endif %}
           <p><a class="btn btn-primary" href="{{ url_for('comparison_page') }}">Training results, comparison &amp; graphs →</a></p>
           <p>Use the comparison page to train and evaluate cached history. To fetch additional history and update the active recommendation models, run this in PowerShell:</p>
-          <pre><code>.\.venv314\Scripts\python.exe HariPrasad\pipeline.py --fetch --train</code></pre>
+          <pre><code>.\.venv-local\Scripts\python.exe HariPrasad\pipeline.py --fetch --train</code></pre>
           <p>The price model trains on completed monthly mandi prices with chronological validation. Crop-suitability training still uses the bundled labelled dataset; weather data and mandi prices do not label actual crop success.</p>
           <p>Soil chemistry and harvest yield are not available as live district-level measurements in this app. Enter soil-card/lab results, and record actual harvest outcomes before using them as crop-model labels.</p>
           <p><a href="https://api.agmarknet.gov.in/" target="_blank" rel="noopener noreferrer">Agmarknet reports</a> · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>
