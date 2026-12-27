@@ -41,7 +41,7 @@
     <div class="ranking-control"><label for="rankingView">Rank within each group</label><select id="rankingView"><option value="profit_asc">Profit: low to high</option><option value="profit_desc">Profit: high to low</option><option value="fit">Relative fit: high to low</option><option value="balanced">Fit-weighted profit: high to low</option></select></div>
   </div></section>
   <main class="results-list-section"><div class="wrap">
-    <div class="estimate-note"><p><strong>Statewide reference estimates, not guaranteed earnings.</strong> Yield and cultivation cost are fixed per crop across districts and are not measured on your farm. District selection affects crop fit and may affect prices; it does not supply a district farm budget. Default order: profit low to high within each comparison.</p><details><summary>How to read these estimates</summary>
+    <div class="estimate-note"><p><strong>Statewide reference estimates, not guaranteed earnings.</strong> Yield and cultivation cost are fixed per crop across districts and are not measured on your farm. Compare district medians or enter your own budget on each card. Default order: profit low to high within each comparison.</p><details><summary>How to read these estimates</summary>
       <p><strong>Read the price source on each card.</strong> Reported mandi prices, monthly forecasts and bundled model estimates are ranked separately. Prices reflect their displayed date or model basis; they do not forecast the selected {{ season }} harvest.</p>
       <p>Relative fit is normalized within annual or perennial crop classes before screening. It is not the probability of a successful harvest. Use the selector for profit high to low, relative fit, or fit-weighted profit. Position 1 in ascending order means the lowest estimated profit, not the best crop.</p>
       <p>Ranges vary price and yield together by ±20%, hold cultivation cost fixed and scale transport with yield. These are sensitivity scenarios, not confidence intervals. Perennial figures describe a mature plantation's reference harvest, exclude establishment years, and are never ranked against annual crops.</p>
@@ -74,6 +74,33 @@
               {% if crop.refresh_notes %}<p class="comparison-note">{{ crop.refresh_notes|join(' ') }}</p>{% endif %}
               {% if crop.near_break_even %}<p class="near-break-even"><strong>Near break-even.</strong> Base profit is less than 10% of total cost. Small changes in price or yield could erase it; do not treat this as a reliable earning forecast.</p>{% endif %}
               <p class="comparison-note">{{ crop.economics_scope|default('Statewide reference estimate; fixed crop yield and cultivation cost.') }}</p>
+              {% if crop.district_budget %}
+              {% set local = crop.district_budget %}
+              {% if crop.financial_review %}
+              <p class="financial-review-note">Break-even at the reference yield is ₹{{ "{:,.2f}".format(crop.break_even_price) }}/q. The current price is ₹{{ "{:,.2f}".format(crop.break_even_price - crop.predicted_price) }}/q below that level.</p>
+              {% endif %}
+              <details class="price-review farm-scenario">
+                <summary>{{ district }} costs and yield · try your own figures</summary>
+                {% if local.available %}
+                <p><strong>{{ district }} · {{ local.scope }} · {{ local.used }} records ({{ local.start }}–{{ local.end }})</strong></p>
+                <p>Median yield {{ local.yield_q }} q/ha and cultivation ₹{{ "{:,.2f}".format(local.cost) }}/ha give <strong>₹{{ "{:,.2f}".format(local.net_profit) }}/ha</strong> at the same price and transport rate.</p>
+                {% if local.scope == 'all seasons' %}<p>{{ season }} has {{ local.season_rows }} rows. All seasons are pooled for this comparison.</p>{% endif %}
+                {% else %}
+                <p>Only {{ local.rows }} district records for {{ crop.crop }}. A local comparison needs at least ten records spanning three years. The starting values use the statewide reference.</p>
+                {% endif %}
+                <p>These historical records come from the supplied dataset. Their farm origin and costs are unverified. Enter figures for the same product and harvest. This calculator leaves the saved estimate and ranking unchanged.</p>
+                {% if crop.crop == 'Rice' %}<p><strong>Rice product check</strong> · For paddy, enter a paddy sale price and a saleable paddy yield together. The dataset does not identify the Rice form.</p>{% endif %}
+                <div class="scenario-fields">
+                  <label>Price (₹/q)<input type="number" min="0" step="0.01" required value="{{ crop.predicted_price }}" data-field="price"></label>
+                  <label>Yield (q/ha)<input type="number" min="0.000001" step="any" required value="{{ crop.expected_yield }}" data-field="yield"></label>
+                  <label>Cultivation (₹/ha)<input type="number" min="0" step="0.01" required value="{{ crop.cultivation_cost }}" data-field="cost"></label>
+                  <label>Transport (₹/q)<input type="number" min="0" step="0.01" required value="{{ crop.transport_per_q }}" data-field="transport"></label>
+                </div>
+                {% if local.available %}<button type="button" class="btn btn-outline btn-sm" data-yield="{{ local.yield_q }}" data-cost="{{ local.cost }}">Use district medians</button>{% endif %}
+                <button type="button" class="btn btn-outline btn-sm" data-reset>Reset figures</button>
+                <output aria-live="polite"></output>
+              </details>
+              {% endif %}
               {% if crop.high_return_review %}<p class="financial-review-note"><strong>High-return review needed.</strong> Net return exceeds twice the reference total cost. Confirm the local sale price, yield unit and complete farm budget before relying on this figure.</p>{% endif %}
               {% if crop.msp_comparison %}
               {% set msp = crop.msp_comparison %}

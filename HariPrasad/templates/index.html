@@ -117,7 +117,7 @@
       <div class="section-intro">
         <div class="section-badge">01 / YOUR FIELD PROFILE</div>
         <h2>Every field has a story.</h2>
-        <p>Select your district to auto-populate regional soil chemistry, average rainfall, and typical elevation — or
+        <p>Choose your district and season for local climate averages and district soil inputs — or
           adjust individual values to match your specific field report.</p>
       </div>
 
@@ -325,9 +325,9 @@
                     <label for="rainfall">Rainfall</label>
                     <span class="unit-badge">mm</span>
                   </div>
-                  <input type="number" step="1" min="100" max="5000" name="rainfall" id="rainfall" value="3200"
+                  <input type="number" step="1" min="0" max="5000" name="rainfall" id="rainfall" value="3200"
                     placeholder="e.g. 1500" required>
-                  <span class="input-hint">Annual / seasonal total</span>
+                  <span class="input-hint">Seasonal total</span>
                 </div>
               </div>
 
@@ -456,6 +456,7 @@
   </footer>
 
   <!-- Load precomputed district profiles and client scripts -->
+  <script id="seasonClimateData" type="application/json">{{ season_climate|tojson }}</script>
   <script id="districtProfilesData" type="application/json">{{ district_profiles|tojson }}</script>
   <script id="savedFieldData" type="application/json">{{ form_data|default({})|tojson }}</script>
   <script src="{{ url_for('static', filename='js/script.js') }}"></script>

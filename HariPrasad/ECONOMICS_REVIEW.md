@@ -13,6 +13,12 @@ The second result is valid only if that yield represents qualifying common paddy
 
 `msp.py` supplies dated comparisons for 15 relevant crops, including named product/grade assumptions and source links. [Rabi 2026–27 benchmarks](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2269182&lang=2&reg=48) cover Gram and Wheat. Generic dataset support-price features remain model inputs for compatibility, but are no longer represented as official MSPs. Onion, Tomato and other unmatched products receive no fabricated benchmark.
 
+## Udupi and the Rice price benchmark
+
+With the statewide reference, the break-even price is approximately ₹2,087.18/q. At the original model price the shortfall is ₹35.33/q. Only four supplied Udupi Rice records are Kharif records. Pooling ten records from both available seasons gives district medians of 22.38 q/ha and ₹51,246.13/ha. With the same price and transport rate the conditional net falls to −₹6,401.54/ha. This scenario is separate from the ranked statewide reference.
+
+Of 358 supplied Rice prices, 39 are held out in 2026, with zero Udupi Kharif observations that year. Test mean absolute errors per quintal were ₹165.03 for linear year trend, ₹171.39 for previous year median, ₹172.65 for XGBoost, ₹175.31 for CatBoost and ₹177.74 for the comparison Random Forest regressor. These are independent refits on generic Rice data. The bundled price model's original training split is unknown. The results cannot validate a replacement price for Udupi paddy.
+
 ## District economics and Belagavi Onion
 
 Every result labels yield and cultivation cost as **statewide reference estimates, fixed per crop across districts**. No verified district budget was supplied. Prices retain their own source, date, scope and confidence, separate from crop fit.
@@ -52,7 +58,7 @@ Both round to 89.64%. Their record IDs and evaluation years are disjoint. New ru
 
 ## Validation and local run
 
-The full regression suite passed **65 tests**. The Chrome journey passed registration, login/logout, comparison training/charts, crop presets, price grouping, area scaling, saved reports, Rice MSP disclosure, mobile overflow and JavaScript-error checks. A separate audit of 279 district, season and duration combinations (860 crop results) found no arithmetic or ordering errors.
+The full regression suite passed **69 tests**. The Chrome journey passed registration, login/logout, comparison training/charts, crop presets, price grouping, area scaling, saved reports, Rice MSP disclosure, mobile overflow and JavaScript-error checks. A separate audit of 279 district, season and duration combinations (808 seasonal crop results) found no arithmetic or ordering errors.
 
 The copied virtual environments referred to a missing Python installation. Use the repaired `.venv-local` environment from the repository root:
 

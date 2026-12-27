@@ -35,7 +35,21 @@ function initDistrictAutofill() {
 
   if (!districtSelect) return;
 
-  function applyProfile(districtName, notify = true) {
+  const climates = JSON.parse(document.getElementById('seasonClimateData').textContent);
+  const season = document.getElementById('season');
+  function applyClimate() {
+    const district = districtSelect.value;
+    const local = climates[district]?.[season.value];
+    const climate = local || window.DISTRICT_PROFILES[district];
+    for (const field of ['avg_temp','rainfall','humidity']) {
+      document.getElementById(field).value = climate[field];
+    }
+    tipEl.textContent = local
+      ? district+' · '+season.value+' climate means from '+local.rows+' supplied records. Check against your field.'
+      : 'No '+season.value+' records for '+district+'. Using district averages across seasons.';
+  }
+  season.addEventListener('change', applyClimate);
+  function applyProfile(districtName) {
     if (!window.DISTRICT_PROFILES || !window.DISTRICT_PROFILES[districtName]) return;
     const profile = window.DISTRICT_PROFILES[districtName];
 
@@ -66,9 +80,7 @@ function initDistrictAutofill() {
     if (profile.potassium !== undefined) setInput('potassium', profile.potassium);
     if (profile.organic_carbon !== undefined) setInput('organic_carbon', profile.organic_carbon);
 
-    if (profile.avg_temp !== undefined) setInput('avg_temp', profile.avg_temp);
-    if (profile.rainfall !== undefined) setInput('rainfall', profile.rainfall);
-    if (profile.humidity !== undefined) setInput('humidity', profile.humidity);
+    applyClimate();
     if (profile.elevation !== undefined) setInput('elevation', profile.elevation);
 
     if (profile.irrigation_avail !== undefined) {
@@ -80,7 +92,6 @@ function initDistrictAutofill() {
     }
 
     if (tipEl) {
-      tipEl.textContent = `✓ Auto-filled profile for ${districtName} (${profile.agro_zone}, ${profile.soil_type})`;
       tipEl.style.color = 'var(--emerald-500)';
       tipEl.style.opacity = '1';
     }
@@ -98,7 +109,7 @@ function initDistrictAutofill() {
 
   // Load initial district profile on first visit if not modified
   if (districtSelect.value && !document.getElementById('cropForm').dataset.restored) {
-    applyProfile(districtSelect.value, false);
+    applyProfile(districtSelect.value);
   }
 }
 
@@ -121,11 +132,11 @@ function initPresetChips() {
 
       if (districtSelect && presetDistrict) {
         districtSelect.value = presetDistrict;
-        districtSelect.dispatchEvent(new Event('change'));
       }
       if (seasonSelect && presetSeason) {
         seasonSelect.value = presetSeason;
       }
+      if (districtSelect && presetDistrict) districtSelect.dispatchEvent(new Event('change'));
       if (cropSelect && presetCrop) {
         cropSelect.value = presetCrop;
       }
@@ -383,7 +394,7 @@ function restoreFieldInputs() {
   form.dataset.restored = 'true';
   document.getElementById('irrigation_slider').value = saved.irrigation_avail;
   document.getElementById('irrigationValBadge').textContent = `${saved.irrigation_avail}%`;
-  document.getElementById('districtAutofillTip').textContent = 'Your field inputs have been restored. Auto-fill to use district averages.';
+  document.getElementById('districtAutofillTip').textContent = 'Your field inputs have been restored. Auto-fill to use district and season averages.';
 }
 
 // Restore the form after browser back navigation, including the page cache.
@@ -395,4 +406,32 @@ window.addEventListener('pageshow', () => {
     button.disabled = false;
     button.querySelector('.btn-text').textContent = 'Explore my crop recommendations';
   }
+});
+
+document.querySelectorAll('.farm-scenario').forEach(panel => {
+  const fields = [...panel.querySelectorAll('input')];
+  const out = panel.querySelector('output');
+  const money = value => value.toLocaleString('en-IN', {style:'currency', currency:'INR'});
+  const paise = value => Math.round((value + Number.EPSILON * value) * 100);
+  function calculate() {
+    const [price, qty, cost, transport] = fields.map(el => el.valueAsNumber);
+    const spend = paise(cost) + paise(transport * qty);
+    const revenue = paise(price * qty);
+    if (fields.some(el => !el.validity.valid) || !Number.isSafeInteger(spend) || !Number.isSafeInteger(revenue)) {
+      out.textContent = 'Check all four figures. Yield must be positive and prices and costs cannot be negative.';
+      return;
+    }
+    out.textContent = 'Scenario net '+money((revenue-spend)/100)+'/ha · Break-even '+money(spend/100/qty)+'/q';
+  }
+  panel.querySelector('[data-yield]')?.addEventListener('click', e => {
+    fields[1].value = e.currentTarget.dataset.yield;
+    fields[2].value = e.currentTarget.dataset.cost;
+    calculate();
+  });
+  panel.querySelector('[data-reset]').addEventListener('click', () => {
+    fields.forEach(field => { field.value = field.defaultValue; });
+    calculate();
+  });
+  panel.addEventListener('input',calculate);
+  calculate();
 });

@@ -100,11 +100,6 @@
               <p><strong>{{ row.commodity }} · ₹{{ "{:,.2f}".format(row.price) }}/q</strong><br>{{ row.market }} ({{ row.district }}) · {{ row.date }}</p>
               {% endfor %}
             {% endif %}
-            {% if daily_status %}
-              <h3>Saved market quotes</h3>
-              <p>{{ daily_status.source }} · fetched {{ daily_status.fetched_at[:19]|replace('T',' ') }} IST</p>
-              <p>{{ usable_total }} of {{ quote_total }} Karnataka records currently pass screening.</p>
-              {% if daily_status.possibly_truncated %}<p>Some records were omitted by the provider.</p>{% endif %}
               {% macro quote_table(rows) %}
               <div class="table-wrap"><table>
                 <thead><tr><th>Crop and variety</th><th>Market</th><th>Modal price</th><th>Report date</th></tr></thead>
@@ -118,6 +113,11 @@
                   <td>{{ row.date }}</td></tr>
                 {% endfor %}</tbody></table></div>
               {% endmacro %}
+            {% if daily_status %}
+              <h3>Saved market quotes</h3>
+              <p>{{ daily_status.source }} · fetched {{ daily_status.fetched_at[:19]|replace('T',' ') }} IST</p>
+              <p>{{ usable_total }} of {{ quote_total }} Karnataka records currently pass screening.</p>
+              {% if daily_status.possibly_truncated %}<p>Some records were omitted by the provider.</p>{% endif %}
               <h3>{{ district }} markets</h3>
               {% if daily_prices %}{{ quote_table(daily_prices) }}{% else %}<p>No records from {{ district }} in this report.</p>{% endif %}
               {% if other_prices %}<details><summary>Other Karnataka districts ({{ other_prices|length }})</summary>
@@ -125,6 +125,11 @@
               {{ quote_table(other_prices) }}</details>{% endif %}
             {% else %}
               <p>No saved prices are available. The planner can still show low-confidence model estimates.</p>
+            {% endif %}
+            {% if archived_prices %}
+              <h3>Earlier {{ district }} reports</h3>
+              <p>Saved Agmarknet observations for other local crops, up to seven days old. These take priority over statewide quotes. Confirm the price with the market.</p>
+              {{ quote_table(archived_prices) }}
             {% endif %}
             {% if daily_diagnostics %}
             <details><summary>Latest feed diagnostics · {{ daily_diagnostics.source }}</summary>

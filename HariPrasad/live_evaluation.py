@@ -10,6 +10,7 @@ import pandas as pd
 from live_config import BASE, DATA, now_ist
 from live_data import read_json, save_json, refresh_daily, weather, review_daily_rows, quote
 from model_io import load_model
+from local_profiles import build_profiles
 
 PROBE_DISTRICTS=['Belagavi','Udupi','Kodagu']
 
@@ -85,6 +86,7 @@ def evaluate_live(root, refresh_report):
                                  season_predictions={str(s):float(v) for s,v in zip(enc['season'].classes_,predicted)},
                                  price_date=observed['price_date'],variety=observed.get('price_variety',''),
                                  source=observed['price_source'],warnings=observed.get('price_warnings',[])))
+    climate,_=build_profiles(pd.read_csv(BASE/'crop.csv'))
     probes=[]
     for district in PROBE_DISTRICTS:
         path=Path(root)/'weather'/(''.join(c.lower() for c in district if c.isalnum())+'.json')
@@ -95,6 +97,7 @@ def evaluate_live(root, refresh_report):
         temp=current.get('temperature_2m');humidity=current.get('relative_humidity_2m')
         if not isinstance(temp,(int,float)) or not isinstance(humidity,(int,float)) or not np.isfinite([temp,humidity]).all(): continue
         for season in enc['season'].classes_:
+            p={**profiles[district],**climate.get(district,{}).get(season,{})}
             row=dict(district=district,agro_climatic_zone=p['agro_zone'],season=season,soil_type=p['soil_type'],water_source=p['water_source'],
                      soil_ph=p['soil_ph'],nitrogen_n_kg_ha=p['nitrogen'],phosphorus_p_kg_ha=p['phosphorus'],potassium_k_kg_ha=p['potassium'],
                      organic_carbon_pct=p['organic_carbon'],avg_temperature_c=p['avg_temp'],rainfall_mm=p['rainfall'],
@@ -109,7 +112,7 @@ def evaluate_live(root, refresh_report):
     report=dict(checked_at=now_ist().isoformat(),refresh=refresh_report,source=daily.get('source'),
                 fetched_at=daily.get('fetched_at'),latest_date=daily.get('latest_date'),
                 received_rows=len(reviewed),eligible_rows=len(eligible),excluded_rows=len(reviewed)-len(eligible),
-                feed_diagnostics=read_json(Path(root)/'daily_diagnostics.json',daily.get('diagnostics',{})),
+                feed_diagnostics=daily.get('diagnostics') or read_json(Path(root)/'daily_diagnostics.json',{}),
                 daily_checks=daily_checks,weather_probes=probes,skipped=skipped,
                 excluded_reasons=sorted({issue for row in reviewed if not row['quality']['eligible'] for issue in row['quality']['issues']}),
                 crop_accuracy_pct=None,

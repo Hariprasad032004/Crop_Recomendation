@@ -24,6 +24,15 @@ def verify(folder):
         for metric in ['accuracy_pct','precision_pct','recall_pct','f1_pct']:
             if not math.isclose(calculated[metric],model[metric],abs_tol=1e-9):
                 raise ValueError(f'{model["name"]}: test {metric} does not reproduce.')
+        if 'districts' in model:
+            if sum(d['test_rows'] for d in model['districts']) != len(test):
+                raise ValueError('District coverage mismatch.')
+            for d in model['districts']:
+                rows = test[test.district==d['district']]
+                correct = sum(rows.crop==rows.prediction)
+                if (len(rows)!=d['test_rows'] or correct!=d['correct'] or
+                    d['accuracy_pct']!=(100*correct/len(rows) if len(rows) else None)):
+                    raise ValueError('District accuracy mismatch.')
         folds=model['folds']
         val_path=folder/(slug+'_validation_predictions.csv')
         evidence='Stored fold scores only; historical validation prediction file unavailable.'
@@ -46,6 +55,15 @@ def verify(folder):
             raise ValueError('Validation mean does not reproduce from fold scores.')
         checks.append(dict(model=model['name'],validation_accuracy_pct=mean,
                            test_macro_f1_pct=calculated['f1_pct'],evidence=evidence))
+    if report.get('rice_prices'):
+        observations=pd.read_csv(folder/'rice_price_predictions.csv')
+        prices=report['rice_prices']
+        for method in prices['models']:
+            errors=(observations[method['name']]-observations.market_price_per_quintal).abs()
+            annual=errors.groupby(observations.year).mean()
+            if (not math.isclose(annual.loc[prices['test_year']],method['test_mae']) or
+                not math.isclose(annual.loc[crop['validation_years']].mean(),method['validation_mae'])):
+                raise ValueError('Rice price error does not reproduce.')
     result=dict(run_id=report['run_id'],passed=True,checks=checks)
     save_json(folder/'metric_verification.json',result)
     return result

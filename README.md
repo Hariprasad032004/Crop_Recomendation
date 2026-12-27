@@ -4,7 +4,7 @@ A Flask field planner for Karnataka. Crop fit, price provenance and uncertain re
 
 ## December 27 reliability update
 
-See [the economics and data review](HariPrasad/ECONOMICS_REVIEW.md) for the conditional ₹2,441/q paddy comparison, statewide cost/yield labels, Onion unit check, feed diagnostics and independent metric verification. Monthly history now has 161/161 reports; the refreshed comparison uses 2,668 examples across 17 crops and 31 districts. Rice market prices are excluded until the reference yield is identified as paddy or milled rice. The public daily proxy returned HTTP 530; a real data.gov.in-key test remains pending configuration of that key.
+See [the economics and data review](HariPrasad/ECONOMICS_REVIEW.md) for the conditional ₹2,441/q paddy comparison, statewide cost/yield labels, Onion unit check, feed diagnostics and independent metric verification. Monthly history now has 161/161 reports; the refreshed comparison uses 2,668 examples across 17 crops and 31 districts. Rice market prices are excluded until the reference yield is identified as paddy or milled rice. The public proxy recovered after HTTP 530. Testing direct data.gov.in access still requires a configured key.
 
 ## Comparison, graphs and evaluated training
 
@@ -12,7 +12,7 @@ After signing in, choose **Comparison & Graphs** in the navigation (`/comparison
 
 Local SVG charts show record disposition, held-out classifier metrics, validation across years, per-crop F1, a model-selectable confusion matrix, historical price errors, actual versus predicted monthly prices and current API quotes versus original-model seasonal scenarios. CSV/JSON downloads include exact metrics, the cleaned evaluation dataset and correction/review logs. Graphs support SVG export and the page supports Print / PDF. No chart CDN is required.
 
-`comparison.py` evaluates Logistic Regression, the original Random Forest architecture and Extra Trees using the same source features and split rows. The Random Forest clones the original model's parameters (200 trees, unrestricted depth, minimum leaf size 1) and retains its category encoders; it is fitted afresh on earlier years for evaluation. Other classifiers use one-hot categories. Numeric imputation is fitted inside training folds. Three expanding-year validation folds select a model; the latest supplied year is held out from fitting. The original saved model's historical training split is not verified, so its predictions on potentially seen source rows are not advertised as independent accuracy. Crop labels still require field verification.
+`comparison.py` evaluates Logistic Regression, the original Random Forest architecture, Extra Trees, XGBoost and CatBoost using the same source features and split rows. The Random Forest clones the original model's parameters (200 trees, unrestricted depth, minimum leaf size 1) and retains its category encoders; it is fitted afresh on earlier years for evaluation. Other classifiers use one-hot categories. Numeric imputation is fitted inside training folds. Three expanding-year validation folds select a model; the latest supplied year is held out from fitting. The original saved model's historical training split is not verified, so its predictions on potentially seen source rows are not advertised as independent accuracy. Crop labels still require field verification.
 
 `dataset_audit.py` normalizes exact known names/aliases, quarantines unknown labels, impossible measurements and exact-input label conflicts, and retains the earliest duplicate feature/label record. It never relabels a crop to agree with a model. Unused missing MSP values are retained as unknown, not fabricated. The original 8,000 rows currently have no missing crop-training values, duplicates or conflicting labels; 2,560 MSP cells are missing but are not crop-classifier inputs. All 8,000 rows are retained. The latest original-architecture refit achieved 90.22% held-out accuracy and 89.64% macro F1; this reflects the evaluated model configuration, not newly verified field labels.
 
@@ -26,7 +26,7 @@ To reproduce from PowerShell:
 .\.venv-local\Scripts\python.exe HariPrasad\comparison.py --refresh-live
 ```
 
-The December 27, 2026 run evaluated 8,000 labelled rows, with 1,114 rows held out in 2026. Test accuracies: Random Forest 90.22%, Logistic Regression 87.25%, Extra Trees 86.80%. The refreshed monthly-history evaluation contains 2,668 usable examples across 17 crops and 31 districts; the selected last-month baseline's held-out MAE was ₹490.26/quintal across 719 examples. These are run-specific results, not promises for future data. The history refresh retrieved 161/161 reports. Udupi Moong and Urad examples using the reviewed statewide quoted prices are reported as ₹6,189.82 and ₹17,105.27 per hectare, respectively; those quotes are statewide rather than Udupi observations.
+The December 27, 2026 run evaluated 8,000 labelled rows, with 1,114 rows held out in 2026. Test accuracies: Random Forest 90.22%, XGBoost 89.23%, CatBoost 88.87%, Logistic Regression 87.25%, Extra Trees 86.80%. The refreshed monthly-history evaluation contains 2,668 usable examples across 17 crops and 31 districts; the selected last-month baseline's held-out MAE was ₹490.26/quintal across 719 examples. These are run-specific results, not promises for future data. The history refresh retrieved 161/161 reports. Udupi Moong and Urad examples using the reviewed statewide quoted prices are reported as ₹6,189.82 and ₹17,105.27 per hectare, respectively; those quotes are statewide rather than Udupi observations.
 
 ## Run locally on Windows
 
@@ -92,6 +92,23 @@ high scenario = (1.2 × price) × (1.2 × yield) - cultivation - transport_per_q
 The ±20% scenarios are **sensitivity assumptions, not confidence intervals**. Cultivation cost stays fixed; transport varies with harvested quantity. Area controls scale the base values and both range endpoints. Every result labels yields/costs as statewide references fixed per crop across districts; no verified district farm budgets are supplied. Transport is explicitly treated as an additional cost. Review source accounting before applying real farm budgets.
 
 The selected season affects model inputs but does not turn a current quote into a harvest-price forecast. Presets already set district, season and duration together; regression tests verify that behavior. Zone/soil selections inconsistent with the district preset raise warnings without overwriting actual field inputs.
+
+## District and seasonal comparisons
+
+Climate auto-fill uses seasonal mean temperature, rainfall and humidity from the supplied records for 83 of the 93 district and season combinations. The other ten use the labelled district fallback. Changing season leaves soil and irrigation entries intact.
+
+The ranked estimate keeps statewide reference yields and costs. Each crop card lets you compare district medians or enter a local price, saleable yield, cultivation cost and transport rate. Historical medians need ten valid records spanning three years, first for the season and then pooled across seasons. This threshold is a display rule. The values are unverified and include different price years. Interactive edits are temporary and do not alter a saved snapshot. Earlier daily reports can fill local gaps for up to seven days, with the original dates.
+
+On Comparison & Graphs, select any classifier to see correct predictions, test counts and training coverage by district. The Rice section separately evaluates five price methods with 2023 through 2025 validation and a 2026 test. No price method is deployed by this comparison.
+
+### Adding training records
+
+Use [the training template](HariPrasad/field_training_template.csv) for independently reviewed, de-identified field observations with actual crop labels. Follow the categories and units in crop.csv. The optional CLI adds them only to comparison training. Each fold sees observations only from earlier years. It rejects incomplete rows, duplicate inputs, overlapping IDs and years outside the existing development period. The validation and test sets stay fixed. The website training button uses the original dataset.
+
+```powershell
+.\.venv-local\Scripts\python.exe HariPrasad\comparison.py --extra-training .\tmp\reviewed_fields.csv
+.\.venv-local\Scripts\python.exe HariPrasad\verify_evaluation.py
+```
 
 ## Live data and training
 

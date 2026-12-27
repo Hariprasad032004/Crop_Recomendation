@@ -7,12 +7,13 @@ from pathlib import Path
 from auth import init_auth
 from live_config import DATA, now_ist
 from live_data import (DataUnavailable, read_json, refresh_daily, quote, quote_issues,
-                       status, weather, review_daily_rows, data_warnings)
+                       status, weather, review_daily_rows, data_warnings, archived_local)
 from training import active_folder, predict_month
 from price_policy import price_problem, sensitivity
 from reports import init_reports, store_report
 from model_io import load_model
 from comparison import init_comparison
+from local_profiles import build_profiles, YIELD, COST
 from msp import comparison as msp_comparison
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -37,6 +38,13 @@ stage1_features = feature_config["stage1_features"]
 stage2_features = feature_config["stage2_features"]
 
 crop_reference = pd.read_csv(BASE_DIR / "crop_reference.csv")
+
+SEASON_CLIMATE, DISTRICT_BUDGETS = build_profiles(pd.read_csv(BASE_DIR/'crop.csv'))
+
+@app.context_processor
+def seasonal_form_data():
+    return {'season_climate': SEASON_CLIMATE}
+
 
 # Precomputed typical agronomic & climate profiles for all 31 Karnataka districts
 try:
@@ -173,6 +181,14 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
             continue
 
         profit_info = calculate_profitability(ref_row, predicted_price)
+        profit_info['transport_per_q'] = float(ref_row['transport_cost_per_quintal'])
+        budget = DISTRICT_BUDGETS.get((district,crop_name,season),
+                                      dict(rows=0,season_rows=0,available=False)).copy()
+        if budget['available']:
+            local = calculate_profitability({YIELD:budget['yield_q'], COST:budget['cost'],
+                       'transport_cost_per_quintal':profit_info['transport_per_q']}, predicted_price)
+            budget['net_profit'] = local['net_profit']
+        profit_info['district_budget'] = budget
         # A price-model loss is not evidence that a crop is unsuitable for a
         # district. Keep its signed estimate visible in a separate review group.
         profit_info['financial_review'] = profit_info['net_profit'] <= 0
@@ -265,6 +281,7 @@ def render_data_page(district, weather_data=None, errors=None, message=None):
         district=district,
         weather_data=weather_data,
         daily_prices=district_prices, other_prices=other_prices,
+        archived_prices=archived_local(district,daily_records),
         quote_total=len(daily_records), usable_total=sum(r['quality']['eligible'] for r in daily_records),
         daily_status={k:v for k,v in daily.items() if k!='records'},
         daily_diagnostics=read_json(DATA/'daily_diagnostics.json',daily.get('diagnostics',{})),
@@ -286,6 +303,8 @@ def index():
     district = request.args.get('district')
     if district in DISTRICT_PROFILES:
         form_data.update(DISTRICT_PROFILES[district])
+        local = SEASON_CLIMATE.get(district,{}).get(form_data.get('season','Kharif'),{})
+        form_data.update({k:v for k,v in local.items() if k!='rows'})
         form_data.update(district=district, season=form_data.get('season', 'Kharif'),
                          crop_type=form_data.get('crop_type', 'Annual'))
     return render_template('index.html',
@@ -364,7 +383,7 @@ def predict():
                    'crop_type': ['Annual', 'Perennial', 'All']}
         limits = {'soil_ph': (3.5, 10), 'nitrogen': (10, 300), 'phosphorus': (5, 150),
                   'potassium': (10, 250), 'organic_carbon': (0.05, 5), 'avg_temp': (10, 48),
-                  'rainfall': (100, 5000), 'humidity': (15, 100),
+                  'rainfall': (0, 5000), 'humidity': (15, 100),
                   'irrigation_avail': (0, 100), 'elevation': (0, 2500)}
         for field, options in choices.items():
             if request.form.get(field) not in options:

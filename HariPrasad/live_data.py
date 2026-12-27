@@ -8,6 +8,7 @@ import tempfile
 import time
 import logging
 from collections import Counter
+from functools import lru_cache
 from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -284,7 +285,8 @@ def refresh_daily(force=False, root=DATA):
             raw={k:raw[k] for k in ('records','total','count') if k in raw}
         if not isinstance(raw.get('data',raw.get('records')),list):
             raise DataUnavailable('The mandi service returned no price table. Please check the configured provider.')
-        save_json(Path(root)/'raw'/('daily_'+now_ist().strftime('%Y%m%d_%H%M%S_%f')+'.json'),raw)
+        archive = dict(raw, archive_provider='data.gov.in' if api_key else 'India API')
+        save_json(Path(root)/'raw'/('daily_'+now_ist().strftime('%Y%m%d_%H%M%S_%f')+'.json'),archive)
         rows,rejected=normalize_daily(raw,provider_unit='INR/quintal' if api_key else None,
                                       diagnostics=diagnostics,
                                       provider_source_url=AGMARKNET_RESOURCE if api_key else None)
@@ -379,12 +381,56 @@ def data_warnings(district, root=DATA):
     return warnings
 
 
+@lru_cache(maxsize=12)
+def _archive_by_district(paths, today):
+    # Keep the most recent report for each crop and district. A newer
+    # rejected quote must not be silently replaced by a superseded one.
+    by_pair = {}
+    for path in paths:
+        raw = read_json(path)
+        if not isinstance(raw,dict):
+            continue
+        keyed = raw.get('archive_provider') == 'data.gov.in'
+        try:
+            fmt = 'daily_%Y%m%d_%H%M%S' + ('_%f' if path.stem.count('_')==3 else '')
+            fetched = datetime.strptime(path.stem,fmt)
+            rows,_ = normalize_daily(raw,today=today,
+                provider_unit='INR/quintal' if keyed else None,
+                provider_source_url=AGMARKNET_RESOURCE if keyed else None)
+        except (DataUnavailable, ValueError):
+            continue
+        for row in rows:
+            pair = (row['district'],row['crop'])
+            stamp = (row['date'], fetched)
+            if pair not in by_pair or stamp > by_pair[pair][0]:
+                by_pair[pair] = (stamp, [])
+            if stamp == by_pair[pair][0] and row['quality']['eligible']:
+                by_pair[pair][1].append(dict(row, archived_at=fetched.isoformat()+'+05:30',
+                    archived_source='Agmarknet / data.gov.in' if keyed else 'Agmarknet via India API'))
+    return by_pair
+
+
+def archived_local(district, current, root=DATA):
+    today = now_ist().date()
+    days = {(today-timedelta(days=i)).strftime('%Y%m%d') for i in range(8)}
+    paths = sorted(p for p in (Path(root)/'raw').glob('daily_*.json') if p.name[6:14] in days)
+    current_crops = {r['crop'] for r in current if r.get('district')==district}
+    grouped = _archive_by_district(tuple(paths), today)
+    return [row for (place,crop),(_,rows) in grouped.items()
+            if place == district and crop not in current_crops for row in rows]
+
+
 def quote(crop,district,root=DATA):
     data=read_json(Path(root)/'daily_prices.json',{})
     reviewed=review_daily_rows([r for r in data.get('records',[]) if r.get('crop')==crop])
     records=[r for r in reviewed if r['quality']['eligible']]
-    if not records: return None
     local=[r for r in records if r['district']==district]
+    if not local:
+        local=[r for r in archived_local(district,reviewed,root) if r['crop']==crop]
+        if local:
+            data=dict(source=local[0]['archived_source'],source_url=AGMARKNET_RESOURCE,
+                      fetched_at=local[0]['archived_at'])
+    if not local and not records: return None
     scoped=local or records; latest=max(r['date'] for r in scoped)
     scoped=[r for r in scoped if r['date']==latest]
     # Do not average different products, varieties or grades. Choose the most
@@ -396,6 +442,8 @@ def quote(crop,district,root=DATA):
     identity=sorted(groups, key=lambda k:(-len(groups[k]), k))[0]
     group_count=len(groups); scoped=groups[identity]
     warnings=sorted({warning for r in scoped for warning in r['quality']['warnings']})
+    if local and local[0].get('archived_at'):
+        warnings.append('Earlier district report from the saved archive. Check the date and current local price.')
     if not local: warnings.append('Statewide fallback: no eligible district quote.')
     if group_count>1: warnings.append('Other varieties/grades were excluded from this quote group.')
     warnings.append('Reference yield product/grade equivalence has not been independently verified.')

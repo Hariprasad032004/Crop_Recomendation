@@ -19,7 +19,7 @@
   const dataEl = document.getElementById('comparisonData');
   if (!dataEl) return;
   const data = JSON.parse(dataEl.textContent);
-  const palette = ['#28634b', '#407ec9', '#927127', '#8362b6'];
+  const palette = ['#28634b', '#407ec9', '#927127', '#8362b6', '#b2463d'];
   const ns = 'http://www.w3.org/2000/svg';
   function node(tag, attrs = {}, text) {
     const el = document.createElementNS(ns, tag);
@@ -83,6 +83,23 @@
   function diagnostics() {
     const name=document.getElementById('diagnosticModel').value;
     const model=data.crop.models.find(m=>m.name===name);
+    if (model.districts && document.getElementById('districtChart')) {
+      const rows=[...model.districts].sort((a,b)=>a.train_rows-b.train_rows || a.district.localeCompare(b.district));
+      const districtSvg=canvas('districtChart',850,rows.length*25+56,name+' · district test accuracy');
+      ['District','Training rows','Test accuracy · '+name,'Correct / tested'].forEach((title,i)=>
+        label(districtSvg,[10,158,290,730][i],21,title,{'font-weight':'bold'}));
+      rows.forEach((row,i)=>{
+        const y=50+i*25;
+        label(districtSvg,10,y,row.district);
+        label(districtSvg,210,y,row.train_rows,{'text-anchor':'middle'});
+        if (!row.test_rows) {label(districtSvg,290,y,'No test records'); return;}
+        add(districtSvg,'rect',{x:290,y:y-12,width:365,height:14,rx:3,fill:'#edf1e9'});
+        const bar=add(districtSvg,'rect',{x:290,y:y-12,width:3.65*row.accuracy_pct,height:14,rx:3,fill:'#28634b'});
+        tooltip(bar,row.district+' · '+name+' · '+row.accuracy_pct.toFixed(2)+'%');
+        label(districtSvg,666,y,row.accuracy_pct.toFixed(1)+'%');
+        label(districtSvg,765,y,row.correct+' / '+row.test_rows,{'text-anchor':'middle'});
+      });
+    }
     const crops=[...model.per_crop].sort((a,b)=>a.f1_pct-b.f1_pct||a.crop.localeCompare(b.crop));
     const width=600,height=crops.length*27+55;
     const svg=canvas('cropF1',width,height,`${name}: test macro F1 per crop`);

@@ -16,7 +16,9 @@ from flask import g, jsonify, redirect, render_template, request, Response, url_
 from sklearn.compose import ColumnTransformer
 from sklearn.base import clone
 from sklearn.impute import SimpleImputer
-from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
+from sklearn.ensemble import ExtraTreesClassifier
+from boosted_models import BoostedClassifier
+from rice_evaluation import rice_benchmark
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, confusion_matrix, precision_recall_fscore_support
 from sklearn.pipeline import make_pipeline
@@ -30,7 +32,7 @@ from live_evaluation import original_features, snapshot_inputs, evaluate_live
 from model_io import load_model
 
 BENCHMARKS = MODELS / 'comparisons'
-MODEL_NAMES = ['Logistic Regression','Random Forest','Extra Trees']
+MODEL_NAMES = ['Logistic Regression','Random Forest','Extra Trees','XGBoost','CatBoost']
 _lock = threading.Lock()
 _job = {'state':'idle','message':'Ready to train and compare.'}
 
@@ -56,10 +58,23 @@ def classifier(name):
                               ('numeric',make_pipeline(SimpleImputer(strategy='median',keep_empty_features=True),StandardScaler()),NUMBERS)])
     models = {
         'Logistic Regression': lambda: LogisticRegression(max_iter=2000, C=1.0),
-        'Random Forest': lambda: RandomForestClassifier(n_estimators=180,max_depth=24,min_samples_leaf=2,random_state=42,n_jobs=2),
+        'XGBoost': lambda: BoostedClassifier('XGBoost'),
+        'CatBoost': lambda: BoostedClassifier('CatBoost'),
         'Extra Trees': lambda: ExtraTreesClassifier(n_estimators=180,max_depth=24,min_samples_leaf=2,random_state=42,n_jobs=2)
     }
     return make_pipeline(prep, models[name]())
+
+
+def district_scores(development, predictions):
+    counts = development.district.value_counts()
+    rows = []
+    for district in sorted(set(counts.index) | set(predictions.district)):
+        group = predictions[predictions.district == district]
+        correct = int((group.crop == group.prediction).sum())
+        rows.append(dict(district=district, train_rows=int(counts.get(district, 0)),
+                         test_rows=len(group), correct=correct,
+                         accuracy_pct=100*correct/len(group) if len(group) else None))
+    return rows
 
 
 def scores(actual, predicted, labels):
@@ -68,7 +83,29 @@ def scores(actual, predicted, labels):
                 precision_pct=float(p*100),recall_pct=float(r*100),f1_pct=float(f*100))
 
 
-def train_comparison(progress=lambda message: None, destination=None, refresh_live=False):
+def supplemental_training(path, base, folder):
+    """Admit reviewed field observations only to training, never scoring rows."""
+    columns = ['record_id','year','crop'] + CATEGORIES + NUMBERS
+    extra = pd.read_csv(path)
+    if set(extra.columns)!=set(columns) or extra.empty or extra.isna().any().any():
+        raise ValueError('Fill the field training template with complete, de-identified observations.')
+    ids = extra.record_id.astype(str)
+    if (not ids.str.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}').all()
+            or ids.duplicated().any() or ids.isin(base.record_id.astype(str)).any()):
+        raise ValueError('Additional records require unique, non-overlapping record IDs.')
+    audited, details = audit_dataset(path, folder/'additional_training')
+    if len(audited)!=len(extra) or not audited.year.isin(base.year.unique()).all() or audited.year.max()>=base.year.max():
+        raise ValueError('Only distinct, valid observations from existing pre-test years are allowed.')
+    for field in NUMBERS:
+        if not np.isfinite(audited[field]).all():
+            raise ValueError('Field measurements must be finite.')
+    features = pd.concat([base,audited],ignore_index=True)[CATEGORIES+NUMBERS]
+    if features.duplicated().iloc[len(base):].any():
+        raise ValueError('An additional observation repeats a field input vector.')
+    return audited[columns], dict(rows=len(audited),sha256=details['source_sha256'])
+
+
+def train_comparison(progress=lambda message: None, destination=None, refresh_live=False, extra_training=None):
     started = time.perf_counter()
     folder = Path(destination) if destination else BENCHMARKS / (now_ist().strftime('%Y%m%d_%H%M%S')+'_'+uuid.uuid4().hex[:6])
     folder.mkdir(parents=True,exist_ok=True)
@@ -76,6 +113,12 @@ def train_comparison(progress=lambda message: None, destination=None, refresh_li
     raw, dataset_audit = audit_dataset(BASE/'crop.csv',folder)
     snapshot,refresh_status=snapshot_inputs(folder,refresh=refresh_live,progress=progress)
     development,test,folds,test_year = temporal_splits(raw)
+    additional = None
+    if extra_training:
+        extra, additional = supplemental_training(extra_training,raw,folder)
+        development = pd.concat([development,extra],ignore_index=True)
+        folds = [(pd.concat([train,extra[extra.year<year]],ignore_index=True),val,year)
+                 for train,val,year in folds]
     labels = sorted(raw.crop.unique().tolist())
     reports = []
     for name in MODEL_NAMES:
@@ -106,6 +149,7 @@ def train_comparison(progress=lambda message: None, destination=None, refresh_li
         reports.append(report)
         predictions=test[['record_id','year','district','crop']].copy()
         predictions['prediction']=predicted
+        report['districts']=district_scores(development,predictions)
         slug=name.lower().replace(' ','_')
         predictions.to_csv(folder/(slug+'_test_predictions.csv'),index=False)
         validation_rows=pd.concat(validation_predictions,ignore_index=True)
@@ -121,7 +165,9 @@ def train_comparison(progress=lambda message: None, destination=None, refresh_li
         with gzip.open(folder/(slug+'.pkl.gz'),'wb',compresslevel=3) as stream:
             pickle.dump(model,stream)
     selected = max(reports,key=lambda row:row['cv_accuracy_pct'])['name']
-    crop = dict(models=reports,selected=selected,labels=labels,rows=len(raw),train_rows=len(development),
+    pd.DataFrame([dict(model=m['name'],**row) for m in reports for row in m['districts']]).to_csv(
+        folder/'district_scores.csv',index=False)
+    crop = dict(extra_training=additional,models=reports,selected=selected,labels=labels,rows=len(raw),train_rows=len(development),
                 test_rows=len(test),test_year=test_year,train_year_min=int(development.year.min()),
                 train_year_max=int(development.year.max()),validation_years=[year for _,_,year in folds],
                 source='Audited evaluation copy of supplied crop.csv; provenance not independently verified',live_labels=False,
@@ -147,6 +193,8 @@ def train_comparison(progress=lambda message: None, destination=None, refresh_li
                   monthly_rows=len(read_json(snapshot/'monthly_prices.json',{}).get('records',[])),
                   monthly_dataset_sha256=hashlib.sha256((snapshot/'monthly_prices.json').read_bytes()).hexdigest() if (snapshot/'monthly_prices.json').exists() else None,
                   purpose='Isolated evaluation; original website models, reference costs, yields and production API cache remain unchanged.')
+    progress('Testing Rice price models against earlier years…')
+    report['rice_prices'] = rice_benchmark(raw,folder)
     save_json(folder/'comparison.json',report)
     if destination is None:
         save_json(BENCHMARKS/'latest.json',dict(run_id=folder.name))
@@ -202,7 +250,8 @@ def init_comparison(app):
         report=latest_report()
         if report is None: return 'Train a comparison first.',404
         kind=request.args.get('format','json')
-        artifact={'cleaned':'cleaned_crop.csv','corrections':'dataset_corrections.csv','review':'dataset_review.csv'}.get(kind)
+        artifact={'cleaned':'cleaned_crop.csv','corrections':'dataset_corrections.csv','review':'dataset_review.csv',
+                  'districts':'district_scores.csv','rice':'rice_price_predictions.csv'}.get(kind)
         if kind in ('validation_predictions','test_predictions'):
             name=request.args.get('model','Random Forest')
             if name not in MODEL_NAMES: return 'Unknown model.',400
@@ -224,6 +273,8 @@ if __name__ == '__main__':
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--refresh-live',action='store_true',help='Fetch current API data into an isolated evaluation snapshot.')
-    result=train_comparison(lambda msg:print(msg,flush=True),refresh_live=parser.parse_args().refresh_live)
+    parser.add_argument('--extra-training',type=Path,help='Additional de-identified, reviewed field records for training only.')
+    options=parser.parse_args()
+    result=train_comparison(lambda msg:print(msg,flush=True),refresh_live=options.refresh_live,extra_training=options.extra_training)
     print(json.dumps({'run_id':result['run_id'],'models':[{k:r[k] for k in ['name','accuracy_pct','cv_accuracy_pct']} for r in result['crop']['models']],
                       'market_state':result['market']['state']},indent=2))

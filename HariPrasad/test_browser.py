@@ -63,7 +63,7 @@ def run_browser_checks():
                 page.get_by_role('link',name='Comparison & Graphs',exact=True).click()
                 expect(page.locator('#modelComparison svg')).to_be_visible()
                 assert page.locator('.chart svg').count() >= 4
-                assert page.locator('#modelComparison rect').count() == 13
+                assert page.locator('#modelComparison rect').count() == 1+4*page.locator('#diagnosticModel option').count()
                 expect(page.locator('#auditChart svg')).to_be_visible()
                 assert page.get_by_text('Live crop accuracy: unavailable — no outcome labels',exact=True).is_visible()
                 assert page.locator('#apiPriceChart svg').count() > 0
@@ -82,9 +82,14 @@ def run_browser_checks():
                 page.set_viewport_size({'width':1440,'height':1000})
                 page.locator('#trainComparison').click()
                 expect(page.locator('#trainComparison')).to_be_disabled()
-                expect(page.locator('#trainingStatus')).to_have_attribute('data-state','complete',timeout=120000)
+                expect(page.locator('#trainingStatus')).to_have_attribute('data-state','complete',timeout=300000)
+                expect(page.locator('#diagnosticModel option')).to_have_count(5)
+                page.locator('#diagnosticModel').select_option('CatBoost')
+                expect(page.locator('#districtChart svg')).to_contain_text('Udupi')
+                expect(page.locator('#districtChart svg')).to_contain_text('CatBoost')
                 expect(page.locator('#modelComparison svg')).to_be_visible()
                 page.goto('http://127.0.0.1:5051/')
+                expect(page.locator('#season')).to_be_visible()
                 page.locator('[data-preset="Kodagu"]').click()
                 assert page.locator('#district').input_value() == 'Kodagu'
                 assert page.locator('#crop_type').input_value() == 'Perennial'
@@ -165,7 +170,12 @@ def run_browser_checks():
                 })''')
                 page.screenshot(path=str(output / 'belagavi-results-mobile.png'), full_page=True)
                 page.goto('http://127.0.0.1:5051/?district=Udupi')
+                page.locator('#season').select_option('Rabi')
+                assert float(page.locator('#rainfall').input_value()) == 334
+                page.locator('#soil_ph').fill('6.65')
                 page.locator('#season').select_option('Kharif')
+                assert float(page.locator('#rainfall').input_value()) == 2028
+                assert page.locator('#soil_ph').input_value() == '6.65'
                 page.locator('#crop_type').select_option('Annual')
                 page.locator('#btnSubmitForm').click()
                 page.wait_for_url('**/predict')
@@ -183,6 +193,15 @@ def run_browser_checks():
                 page.screenshot(path=str(output / 'udupi-rice-mobile.png'),full_page=True)
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 page.set_viewport_size({'width':1440,'height':1000})
+                scenario = rice.locator('.farm-scenario')
+                scenario.locator('summary').click()
+                expect(scenario.locator('output')).to_contain_text('844.01')
+                scenario.locator('[data-field=price]').fill('2441')
+                expect(scenario.locator('output')).to_contain_text('8,452.78')
+                scenario.locator('[data-reset]').click()
+                scenario.locator('[data-yield]').click()
+                expect(scenario.locator('output')).to_contain_text('6,401.54')
+                scenario.locator('summary').click()
                 rice.screenshot(path=str(output / 'udupi-rice-review.png'))
                 page.get_by_role('button', name='Sign out').click()
                 page.get_by_role('link', name='Sign in', exact=True).first.click()
