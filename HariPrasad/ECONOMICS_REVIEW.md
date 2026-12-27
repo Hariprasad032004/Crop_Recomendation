@@ -1,0 +1,66 @@
+# Economics and data review — 27 December 2026
+
+## Rice and official price comparisons
+
+The supplied `crop_reference.csv` defines Rice yield as **23.89 quintals/ha**, but supplies no paddy/milled-rice definition, milling recovery factor or source citation. The former “Coastal Paddy” preset label was not sufficient evidence; it now says “Coastal Rice”. Paddy equivalence therefore remains **unverified**.
+
+The [official Kharif 2026–27 announcement](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2260618&lang=1&reg=3) gives common paddy MSP as **₹2,441/quintal**. With the app's rounded cultivation cost of ₹48,714.32 and transport cost of ₹1,148.39/ha:
+
+- At ₹2,051.85/q: revenue ₹49,018.70; net **−₹844.01/ha**.
+- At ₹2,441/q: revenue ₹58,315.49; conditional net **₹8,452.78/ha**.
+
+The second result is valid only if that yield represents qualifying common paddy. It is a separate comparison, not an assumed sale price. Rice market quotes and monthly forecasts are excluded from profitability until the reference product basis is documented; the bundled Rice scenario remains explicitly low confidence.
+
+`msp.py` supplies dated comparisons for 15 relevant crops, including named product/grade assumptions and source links. [Rabi 2026–27 benchmarks](https://www.pib.gov.in/PressReleasePage.aspx?PRID=2269182&lang=2&reg=48) cover Gram and Wheat. Generic dataset support-price features remain model inputs for compatibility, but are no longer represented as official MSPs. Onion, Tomato and other unmatched products receive no fabricated benchmark.
+
+## District economics and Belagavi Onion
+
+Every result labels yield and cultivation cost as **statewide reference estimates, fixed per crop across districts**. No verified district budget was supplied. Prices retain their own source, date, scope and confidence, separate from crop fit.
+
+The original Belagavi Onion scenario reproduces as follows:
+
+| Input or result | Value |
+|---|---:|
+| Bundled model price | ₹2,727.96/q |
+| Reference yield | 132.14 q/ha = 13.214 tonnes/ha |
+| Cultivation | ₹74,238.88/ha |
+| Transport | ₹48.56/q × 132.14 = ₹6,416.72/ha |
+| Revenue | ₹3,60,472.63/ha |
+| Net | **₹2,79,817.03/ha** |
+
+No factor-of-ten arithmetic error was found. The result depends on an unverified statewide yield/cost reference and an unvalidated price estimate. Cards now flag net returns above twice total cost for review; this is an engineering screening rule, not evidence of an agronomic outlier. A later cached quote can produce a different scenario; the displayed source identifies which price was used.
+
+## Feed and history checks
+
+- The latest archived daily payload contains **63 raw rows, 23 recognized rows and 40 unmatched commodity rows**. The original screen admitted 18; policy version 2 additionally excludes the one recognized Rice quote because its yield basis is unresolved. The refreshed cached diagnostic therefore shows 17 usable rows. The feed diagnostics name unmatched commodities/districts and every drop or screening reason. Paddy remains separate from Rice rather than being silently aliased.
+- Raw records and rejection diagnostics are retained even when no records match. HTTP failures retain the previous cache and are recorded separately with the attempt time. The live public proxy returned **HTTP 530** during verification.
+- No `DATA_GOV_IN_API_KEY` was configured in the process or user environment. The keyed URL, normalization and credential-free saved metadata were tested with a fixture; a real keyed request still requires the user's key. Do not paste that key into a report or commit it.
+- Monthly requests now use exponential retry delays, `Retry-After`, a paced worker, per-request checkpoints and a stop after three consecutive failures. Rerunning reuses completed historical reports and resumes missing ones. A partial current-month snapshot is refreshed after that month closes.
+- The resumed run completed **161/161 reports, zero missing, zero errors**, producing **6,220 archived district-month rows**. This does not mean every report contains usable records.
+- After product screening and consecutive-month lag requirements, the refreshed evaluation contains **2,668 examples, 17 crops and 31 districts**. Completed months only are used; unverified Rice products and ambiguous nut/coffee aggregates are excluded. The validation-selected last-month baseline achieved held-out MAE **₹490.26/q** on **719 examples**, September–November 2026. These are monthly forecast metrics, not farm-profit accuracy.
+
+## Separate validation and test calculations
+
+Run `20261227_075332_e1dfcd` reproduces Random Forest's:
+
+- Mean validation accuracy: **89.63686419912877%**, averaging 2023, 2024 and 2025 fold accuracies.
+- Test macro F1: **89.63812629445142%**, computed independently from 2026 test predictions.
+
+Both round to 89.64%. Their record IDs and evaluation years are disjoint. New runs save separate validation/test prediction CSVs, expose downloads, and show additional decimal places. `verify_evaluation.py` independently recomputes the metrics; its verification JSON is stored beside the evaluation. The comparison remains an evaluation artifact and does not replace the production crop classifier.
+
+## Validation and local run
+
+The full regression suite passed **61 tests**; 27 affected checks also passed after the final storage-path and feed-screening changes. The Chrome journey passed registration, login/logout, comparison training/charts, crop presets, price grouping, area scaling, saved reports, Rice MSP disclosure, mobile overflow and JavaScript-error checks. A separate 186 district/season/duration audit found no arithmetic or ordering errors.
+
+The copied virtual environments referred to a missing Python installation. Use the repaired `.venv-local` environment from the repository root:
+
+```powershell
+.\.venv-local\Scripts\python.exe HariPrasad\app.py
+# Resume history, without retraining production models:
+.\.venv-local\Scripts\python.exe HariPrasad\pipeline.py --fetch --history-only
+# Refresh evaluation graphs and reproduce their metrics:
+.\.venv-local\Scripts\python.exe HariPrasad\comparison.py
+.\.venv-local\Scripts\python.exe HariPrasad\verify_evaluation.py
+```
+
+Local address: http://127.0.0.1:5000/. Accounts and saved reports use the repository-root `instance` directory consistently when launching or importing the app. Existing alternate instance files are preserved.

@@ -2,13 +2,39 @@
 
 A Flask field planner for Karnataka. Crop fit, price provenance and uncertain returns are shown separately. The application uses Python, Jinja, SQLite, CSS and plain JavaScript.
 
-## Run locally on Windows
+## December 27 reliability update
 
-The prepared workspace uses Python 3.14.6:
+See [the economics and data review](HariPrasad/ECONOMICS_REVIEW.md) for the conditional ₹2,441/q paddy comparison, statewide cost/yield labels, Onion unit check, feed diagnostics and independent metric verification. Monthly history now has 161/161 reports; the refreshed comparison uses 2,668 examples across 17 crops and 31 districts. Rice market prices are excluded until the reference yield is identified as paddy or milled rice. The public daily proxy returned HTTP 530; a real data.gov.in-key test remains pending configuration of that key.
+
+## Comparison, graphs and evaluated training
+
+After signing in, choose **Comparison & Graphs** in the navigation (`/comparison`). **Train & refresh graphs** audits the original selected `crop.csv`, creates a separate cleaned copy, runs chronological evaluation and refreshes the graphs. Check **Fetch fresh API test data** to fetch daily prices and Belagavi/Udupi/Kodagu weather into the run's isolated `api_snapshot` directory. Historical price evaluation reads a snapshot of the existing monthly archive. Comparison jobs never update the production API cache, source CSV, saved reports, price/yield/cost references or model files. Only one comparison job runs at a time per server process; failed runs retain the previous completed results.
+
+Local SVG charts show record disposition, held-out classifier metrics, validation across years, per-crop F1, a model-selectable confusion matrix, historical price errors, actual versus predicted monthly prices and current API quotes versus original-model seasonal scenarios. CSV/JSON downloads include exact metrics, the cleaned evaluation dataset and correction/review logs. Graphs support SVG export and the page supports Print / PDF. No chart CDN is required.
+
+`comparison.py` evaluates Logistic Regression, the original Random Forest architecture and Extra Trees using the same source features and split rows. The Random Forest clones the original model's parameters (200 trees, unrestricted depth, minimum leaf size 1) and retains its category encoders; it is fitted afresh on earlier years for evaluation. Other classifiers use one-hot categories. Numeric imputation is fitted inside training folds. Three expanding-year validation folds select a model; the latest supplied year is held out from fitting. The original saved model's historical training split is not verified, so its predictions on potentially seen source rows are not advertised as independent accuracy. Crop labels still require field verification.
+
+`dataset_audit.py` normalizes exact known names/aliases, quarantines unknown labels, impossible measurements and exact-input label conflicts, and retains the earliest duplicate feature/label record. It never relabels a crop to agree with a model. Unused missing MSP values are retained as unknown, not fabricated. The original 8,000 rows currently have no missing crop-training values, duplicates or conflicting labels; 2,560 MSP cells are missing but are not crop-classifier inputs. All 8,000 rows are retained. The latest original-architecture refit achieved 90.22% held-out accuracy and 89.64% macro F1; this reflects the evaluated model configuration, not newly verified field labels.
+
+`live_evaluation.py` tests the original saved models on an isolated current API snapshot. Quote screening is reused, and the original price model's outputs for all three season inputs are displayed beside observed quotes. These are descriptive gaps, not matched future-price forecast errors. Current-weather probes replace only temperature/humidity; soil and seasonal rainfall stay at reference values. These are stress/compatibility probes, not crop-accuracy tests: the APIs supply no verified crop-success labels. Failed refreshes and stale observations remain explicitly identified.
+
+Price evaluation reuses `training.train_market`: complete monthly history, lag features, chronological validation and final test months, Random Forest versus last-month persistence. It reports MAE/RMSE in INR/quintal, MAPE and R² rather than misleading regression “accuracy”. Partial history and missing metrics are disclosed. These benchmark artifacts are saved under `HariPrasad/models/trained/comparisons/`; they do not overwrite the active recommendation release.
+
+To reproduce from PowerShell:
 
 ```powershell
-cd D:\Research_Crop-main
-.\.venv314\Scripts\python.exe HariPrasad\app.py
+.\.venv-local\Scripts\python.exe HariPrasad\comparison.py --refresh-live
+```
+
+The initial December 26, 2026 run evaluated 8,000 labelled rows, with 1,114 rows held out in 2026. Test accuracies: Random Forest 89.68%, Logistic Regression 87.25%, Extra Trees 86.80%. The refreshed monthly-history evaluation contains 2,668 usable examples across 17 crops and 31 districts; the selected last-month baseline's held-out MAE was ₹490.26/quintal across 719 examples. These are run-specific results, not promises for future data. The history refresh retrieved 161/161 reports. Udupi Moong and Urad examples using the reviewed statewide quoted prices are reported as ₹6,189.82 and ₹17,105.27 per hectare, respectively; those quotes are statewide rather than Udupi observations.
+
+## Run locally on Windows
+
+The repaired local environment uses Python 3.13.5 with the pinned project packages. The copied `.venv` and `.venv314` environments refer to a missing Python installation; use `.venv-local`:
+
+```powershell
+cd "D:\3MIT\mgm final modify\Research_Crop-main"
+.\.venv-local\Scripts\python.exe HariPrasad\app.py
 ```
 
 For a fresh environment:
@@ -23,11 +49,11 @@ Open http://127.0.0.1:5000 and create an account. There are no default credentia
 
 ## Recommendation rules
 
-1. Use the active validated crop release if available, otherwise the bundled classifier. The report records which model produced its scores. A broken or incompatible release produces an explicit fallback warning.
+1. Use the **original bundled crop classifier**. It is explicitly pinned in the recommendation function so comparison training or a later release cannot silently switch crop recommendations. Model artifacts and financial formulas are unchanged. The existing live quote/monthly forecast/bundled price fallback order remains in place.
 2. Require an **unrounded raw model score of at least 5%**. This is a configurable engineering screening rule (`MIN_RAW_FIT`), not a calibrated success probability or a field-validated agronomic threshold.
 3. Display **relative fit**: the class score divided by all class scores in the requested duration, before thresholding. The denominator includes low-score classes. A sole displayed perennial need not have 100% relative fit. Select up to five qualifying candidates per duration.
 4. Obtain a screened recent market quote, then an eligible monthly forecast, then a screened bundled price-model estimate. The bundled model receives the current Indian-calendar year. The dataset's last reference year is metadata in `feature_config.json`; inference beyond it is disclosed, not presented as a newly trained model.
-5. Drop candidates without a usable price or with non-positive base net return. Exclusion reasons remain visible. A valid request can return no options.
+5. Price screening and field fit are separate. The field-fit shortlist remains visible even when a usable quote is missing. A usable estimate with zero/negative net return appears in a separate **Price/cost review needed** group, with its signed value and an explicit warning; it is not presented as a profitable recommendation. Missing/out-of-range prices are not fabricated. This applies to every district, including Udupi Rice.
 6. **Never rank annuals against perennials or different price bases against each other.** Each duration/price-basis group defaults to **profit low to high**. The selector also offers high-to-low profit, relative fit, and `base net return × relative fit fraction`. Position 1 in ascending order is the lowest return, not the best crop. There is no global best-crop claim.
 
 The results show a fixed **profit per hectare** beside the total for the selected **0.1–1,000 hectares**. Revenue, cultivation, transport and sensitivity totals scale with area. Monetary components are rounded to paise before calculating net profit; the full reference yield (up to six decimals) is retained so displayed inputs reproduce revenue. These are scenario calculations, not precise forecasts of actual farm earnings.
@@ -46,7 +72,7 @@ Perennial figures describe a mature plantation's reference harvest. They are not
 - Quotes are aggregated only within one commodity/variety/grade group. On the latest eligible date, choose the most represented group, with a deterministic lexical tie-break. Other varieties are not averaged into it.
 - Prefer eligible district quotes, otherwise disclose a Karnataka fallback. A rejected row is still visible on the data page with reasons. Recent means at most seven days old.
 - Monthly aggregate data cannot establish the required nut/coffee product equivalence and is excluded from those products' training/inference. All price sources are checked against the bounds.
-- Fallback estimates show **Low confidence**, an assumed ±20% price range, source and quality notes. A model value below the static support-price reference is flagged; it is not clamped to an alleged MSP.
+- Fallback estimates show **Low confidence**, an assumed ±20% price range, source and quality notes. Dated official MSP comparisons are separate scenarios; dataset support-price inputs are never described as official MSPs or used to clamp the selected price.
 
 MSP is not an automatic market-price floor and the dataset's generic “Rice” label does not establish equivalence to paddy. The [official MSP table](https://dfpd.gov.in/msp-for-wheat-and-rice/en) distinguishes paddy categories. The [Kerala statistics department's market tables](https://www.ecostat.kerala.gov.in/data-subset/563) also distinguish coconut by count/mass and arecanut product form; those distinctions motivate conservative screening, not a Karnataka price assertion.
 
@@ -63,7 +89,7 @@ low scenario = (0.8 × price) × (0.8 × yield) - cultivation - transport_per_q 
 high scenario = (1.2 × price) × (1.2 × yield) - cultivation - transport_per_q × (1.2 × yield)
 ```
 
-The ±20% scenarios are **sensitivity assumptions, not confidence intervals**. Cultivation cost stays fixed; transport varies with harvested quantity. Area controls scale the base values and both range endpoints. Reference yields/costs are still static, and transport is explicitly treated as an additional cost. Review source accounting before applying real farm budgets.
+The ±20% scenarios are **sensitivity assumptions, not confidence intervals**. Cultivation cost stays fixed; transport varies with harvested quantity. Area controls scale the base values and both range endpoints. Every result labels yields/costs as statewide references fixed per crop across districts; no verified district farm budgets are supplied. Transport is explicitly treated as an additional cost. Review source accounting before applying real farm budgets.
 
 The selected season affects model inputs but does not turn a current quote into a harvest-price forecast. Presets already set district, season and duration together; regression tests verify that behavior. Zone/soil selections inconsistent with the district preset raise warnings without overwriting actual field inputs.
 
@@ -74,10 +100,10 @@ Sign in and open **Live data** to fetch modelled Open-Meteo weather and reported
 Current weather is **not automatically written into climate-average inputs**. In particular, current/weekly rain cannot stand in for the training dataset's rainfall total. Weather prefill needs a defined, matching aggregation period and suitable history; that enhancement remains deferred.
 
 ```powershell
-.\.venv314\Scripts\python.exe HariPrasad\pipeline.py --fetch --train
+.\.venv-local\Scripts\python.exe HariPrasad\pipeline.py --fetch --train
 ```
 
-Training is explicit. Monthly models require completed history, chronological train/validation/test splits, and comparison against last-month persistence. All crop classes/features must match the application's encoder schema. A release becomes active only after both stages finish. New releases use compressed model files, with legacy uncompressed releases supported. The web app now actually uses the active crop classifier, and monthly price inference uses the same release.
+Training is explicit. Monthly models require completed history, chronological train/validation/test splits, and comparison against last-month persistence. All crop classes/features must match the application's encoder schema. The CLI publishes a release only after both stages finish. New releases use compressed model files, with legacy uncompressed releases supported. Monthly price inference can use this release; crop recommendations remain pinned to the original bundled classifier. Comparison-page training publishes separate evaluation artifacts only.
 
 Weather and market prices do not provide crop-success labels. Crop training still uses the supplied labelled CSV; its provenance is not independently established. Monthly price training requires adequate history and will fail clearly when it is unavailable.
 
@@ -86,7 +112,7 @@ Weather and market prices do not provide crop-success labels. Crop training stil
 The bundled model loader prefers `.pkl.gz` files and supports original `.pkl` files. Compression preserves every model parameter and prediction; it does not prune or retrain trees.
 
 ```powershell
-.\.venv314\Scripts\python.exe HariPrasad\compress_models.py
+.\.venv-local\Scripts\python.exe HariPrasad\compress_models.py
 ```
 
 In this workspace compression reduced the classifier from 103,425,707 to 10,116,528 bytes and regressor from 116,294,711 to 27,968,354 bytes. Originals are retained as backups; deploy the compressed pair plus encoders/config/reference files. Keeping both pairs in the workspace does not reduce total local storage. Only load trusted model files.
@@ -95,12 +121,12 @@ In this workspace compression reduced the classifier from 103,425,707 to 10,116,
 
 Each completed calculation is automatically saved to the signed-in user's SQLite account. **Saved reports** reopens immutable values without refreshing market data or rerunning models. Accounts cannot access another user's report by guessing its URL. The report records timestamp, inputs, exclusions, model source and price provenance.
 
-Accounts and reports are in `HariPrasad/instance/accounts.sqlite3`; the generated session key is beside it. Back up this private directory. Tests use isolated copies and do not create test users or reports in the normal database.
+Accounts and reports are in the repository-root `instance/accounts.sqlite3`; the generated session key is beside it. Back up this private directory. Tests use isolated copies and do not create test users or reports in the normal database.
 
 The local recovery flow uses administrator-issued links. After independently verifying account ownership, an administrator can run:
 
 ```powershell
-.\.venv314\Scripts\python.exe -m flask --app HariPrasad/app.py issue-reset person@example.com
+.\.venv-local\Scripts\python.exe -m flask --app HariPrasad/app.py issue-reset person@example.com
 ```
 
 Share the resulting link privately with the verified owner. The random token is stored only as a hash, expires in 15 minutes, and is single-use. A successful reset invalidates existing sessions and all other reset links. The token is carried in the URL fragment to keep it out of ordinary request logs. Use `PUBLIC_BASE_URL` for hosted links. The **Forgot your password?** page explains the administrator process. Automated email delivery and email verification are not configured.
@@ -108,10 +134,10 @@ Share the resulting link privately with the verified owner. The random token is 
 ## Tests
 
 ```powershell
-.\.venv314\Scripts\python.exe -m pip install -r HariPrasad\requirements-dev.txt
+.\.venv-local\Scripts\python.exe -m pip install -r HariPrasad\requirements-dev.txt
 cd HariPrasad
-..\.venv314\Scripts\python.exe -m unittest test_app test_live_data test_correctness -v
-..\.venv314\Scripts\python.exe test_browser.py
+..\.venv-local\Scripts\python.exe -m unittest test_app test_live_data test_correctness -v
+..\.venv-local\Scripts\python.exe test_browser.py
 ```
 
 The suite covers real district/season inference, threshold and group-ranking rules, unsupported units/product forms, quote groups, transport/sensitivity, year rollover, release activation/fallback, report ownership, authentication and reset-token lifecycle. The browser journey checks presets, grouping, alternative ranking views, area/range scaling, saved reports and mobile overflow. Provider calls are mocked in tests; passing tests do not certify external feed uptime or agronomic validity.
@@ -123,9 +149,9 @@ The suite covers real district/season inference, threshold and group-ranking rul
 Install the production dependency, configure your real DNS name and secrets, and then run:
 
 ```powershell
-.\.venv314\Scripts\python.exe -m pip install -r HariPrasad\requirements-production.txt
+.\.venv-local\Scripts\python.exe -m pip install -r HariPrasad\requirements-production.txt
 # Set SECRET_KEY securely, COOKIE_SECURE=1, CROP_DOMAIN and PUBLIC_BASE_URL first.
-.\.venv314\Scripts\python.exe HariPrasad\serve.py
+.\.venv-local\Scripts\python.exe HariPrasad\serve.py
 # In a separate service/process on the same host:
 caddy run --config Caddyfile.example --adapter caddyfile
 ```

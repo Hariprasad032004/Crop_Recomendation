@@ -20,7 +20,7 @@ from sklearn.preprocessing import OneHotEncoder
 
 from live_config import BASE, DATA, MODELS, now_ist
 from live_data import read_json, save_json
-from price_policy import price_problem, STRICT_PRODUCTS
+from price_policy import price_problem, STRICT_PRODUCTS, UNVERIFIED_YIELD_PRODUCTS
 
 NUMERIC=['last_price','lag_2','lag_3','rolling_3','month_sin','month_cos']
 FEATURES=['crop','district']+NUMERIC
@@ -31,7 +31,7 @@ def market_samples(records, today=None):
     frame=pd.DataFrame(records)
     if frame.empty: raise ValueError('Fetch monthly prices before training.')
     frame=frame[frame.period<today].copy()  # Never fit on an unfinished month.
-    frame=frame[frame.apply(lambda row: row['crop'] not in STRICT_PRODUCTS and not price_problem(row['crop'],row['price']),axis=1)]
+    frame=frame[frame.apply(lambda row: row['crop'] not in STRICT_PRODUCTS | UNVERIFIED_YIELD_PRODUCTS and not price_problem(row['crop'],row['price']),axis=1)]
     frame=frame.sort_values('fetched_at').drop_duplicates(['crop','district','period'],keep='last')
     rows=[]
     for (crop,district),group in frame.groupby(['crop','district']):
@@ -192,7 +192,7 @@ def crop_classifier(fallback):
     return fallback, 'Bundled crop classifier', warning
 
 def predict_month(crop,district,root=DATA):
-    if crop in STRICT_PRODUCTS: return None
+    if crop in STRICT_PRODUCTS | UNVERIFIED_YIELD_PRODUCTS: return None
     active=active_bundle()
     if not active: return None
     bundle=active['market']

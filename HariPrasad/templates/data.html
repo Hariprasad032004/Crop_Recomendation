@@ -90,6 +90,7 @@
               <p>Fetched: {{ daily_status.fetched_at|default('Not fetched yet') }}</p>
               <p>Latest report date: {{ daily_status.latest_date|default('N/A') }}</p>
               <p>Cached daily records: {{ daily_prices|length }} shown</p>
+              {% if daily_status.possibly_truncated %}<p class="alert alert-error">The provider reports more rows than were returned. This feed is incomplete.</p>{% endif %}
               {% if daily_prices %}
               <div class="table-wrap">
                 <table>
@@ -108,6 +109,16 @@
             {% else %}
               <p>No mandi records have been fetched yet.</p>
             {% endif %}
+            {% if daily_attempt and daily_attempt.status == 'failed' %}<p class="alert alert-error">Latest attempt {{ daily_attempt.attempted_at }}: {{ daily_attempt.error }} Cached quotes below retain their original dates.</p>{% endif %}
+            {% if daily_diagnostics %}
+            <details open><summary>Latest feed diagnostics · {{ daily_diagnostics.source }}</summary>
+              <p>{{ daily_diagnostics.fetched_at }} · {{ 'data.gov.in key used' if daily_diagnostics.keyed_provider else 'Public proxy; no data.gov.in key configured' }}</p>
+              <p>Raw: {{ daily_diagnostics.raw_record_count }} · Recognized: {{ daily_diagnostics.normalized_record_count }} · Usable at screening: {{ daily_diagnostics.eligible_record_count }} · Dropped: {{ daily_diagnostics.dropped_record_count }}</p>
+              {% if daily_diagnostics.screened_at %}<p>Screened: {{ daily_diagnostics.screened_at }} · policy {{ daily_diagnostics.policy_version }}</p>{% endif %}
+              <ul>{% for reason,count in daily_diagnostics.drop_reasons.items() %}{% if count %}<li>{{ reason|replace('_',' ') }}: {{ count }}</li>{% endif %}{% endfor %}</ul>
+              {% for label,values in [('Unmatched commodities',daily_diagnostics.unmatched_commodities),('Unmatched districts',daily_diagnostics.unmatched_districts),('Screening exclusions',daily_diagnostics.screening_reasons)] %}
+              {% if values %}<p><strong>{{ label }}</strong></p><ul>{% for name,count in values.items() %}<li>{{ name }}: {{ count }}</li>{% endfor %}</ul>{% endif %}{% endfor %}
+            </details>{% endif %}
           </div>
         </section>
       </div>
@@ -117,6 +128,7 @@
         <div class="card-body">
           <p>Archived district weather samples: {{ weather_observations }}</p>
           <p>Historical monthly price samples: {{ monthly_records }}{% if monthly_range[0] %} ({{ monthly_range[0] }} to {{ monthly_range[1] }}){% endif %}</p>
+          {% if last_fetch.monthly_reports_requested %}<p>History reports: {{ last_fetch.monthly_reports_ok }}/{{ last_fetch.monthly_reports_requested }} complete · {{ last_fetch.monthly_reports_missing|default(last_fetch.monthly_reports_requested-last_fetch.monthly_reports_ok) }} missing. Rerunning the fetch resumes missing reports and reuses completed history.</p>{% endif %}
           {% if model_metrics %}
             <p>Active market model: {{ model_metrics.selected }} · evaluated through {{ model_metrics.test_periods[-1] if model_metrics.test_periods else 'N/A' }}</p>
             {% if model_metrics.test_selected %}
@@ -126,10 +138,11 @@
             <p>No trained live-price model is active yet. Fetch historical data and run the training command below.</p>
           {% endif %}
           {% if last_fetch.errors %}
-            <p class="alert alert-error">Last history fetch reported {{ last_fetch.errors|length }} issue(s). See the terminal output for details.</p>
+            <details><summary>Last history fetch: {{ last_fetch.errors|length }} issue(s)</summary><ul>{% for error in last_fetch.errors %}<li>{{ error }}</li>{% endfor %}</ul></details>
           {% endif %}
-          <p>From the project folder, run this in PowerShell (historical fetch and evaluation can take several minutes):</p>
-          <pre><code>.\.venv\Scripts\python.exe HariPrasad\pipeline.py --fetch --train</code></pre>
+          <p><a class="btn btn-primary" href="{{ url_for('comparison_page') }}">Training results, comparison &amp; graphs →</a></p>
+          <p>Use the comparison page to train and evaluate cached history. To fetch additional history and update the active recommendation models, run this in PowerShell:</p>
+          <pre><code>.\.venv314\Scripts\python.exe HariPrasad\pipeline.py --fetch --train</code></pre>
           <p>The price model trains on completed monthly mandi prices with chronological validation. Crop-suitability training still uses the bundled labelled dataset; weather data and mandi prices do not label actual crop success.</p>
           <p>Soil chemistry and harvest yield are not available as live district-level measurements in this app. Enter soil-card/lab results, and record actual harvest outcomes before using them as crop-model labels.</p>
           <p><a href="https://api.agmarknet.gov.in/" target="_blank" rel="noopener noreferrer">Agmarknet reports</a> · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></p>

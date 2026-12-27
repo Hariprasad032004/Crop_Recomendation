@@ -42,6 +42,10 @@ ALIASES = {
  'Urad':['Black Gram(Urd Beans)(Whole)','Black Gram(Urad Beans)(Whole)'], 'Wheat':['Wheat']
 }
 COMMODITY_NAMES={key(n):crop for crop,names in ALIASES.items() for n in [crop]+names}
+# These are aliases of paddy, NOT milled rice. Keep visible in diagnostics until
+# the supplied Rice yield's harvested-product definition is documented.
+PADDY_NAMES={key(n) for n in ['Paddy', 'Paddy(Common)', 'Paddy(Dhan)(Common)',
+                              'Paddy(Dhan)(Basmati)', 'Paddy(Grade A)']}
 DISTRICT_NAMES={key(n):n for n in COORDS}
 DISTRICT_NAMES.update({key(a):b for a,b in {
  'Bangalore':'Bengaluru Urban','Bengaluru':'Bengaluru Urban','Bangalore Rural':'Bengaluru Rural',

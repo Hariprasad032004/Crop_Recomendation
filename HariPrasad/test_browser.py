@@ -1,6 +1,7 @@
 import sqlite3
 import tempfile
 import threading
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from playwright.sync_api import sync_playwright, expect
 from werkzeug.serving import make_server
 
 from app import app
+import comparison
 
 
 # ---------- Full account and field-planning journey in a real browser ----------
@@ -25,6 +27,17 @@ def run_browser_checks():
         source.close()
         target.close()
         app.config['DATABASE'] = database
+        # Exercise retraining without replacing the user's saved evaluation.
+        benchmark_copy=Path(temporary)/'comparisons'
+        latest=comparison.latest_report()
+        if latest:
+            seed=benchmark_copy/latest['run_id'];seed.mkdir(parents=True)
+            for name in ['comparison.json','cleaned_crop.csv','dataset_corrections.csv','dataset_review.csv']:
+                artifact=comparison.BENCHMARKS/latest['run_id']/name
+                if artifact.exists(): shutil.copy2(artifact,seed/name)
+            comparison.save_json(benchmark_copy/'latest.json',{'run_id':latest['run_id']})
+        benchmarks_patch=patch('comparison.BENCHMARKS',benchmark_copy)
+        benchmarks_patch.start()
         server = make_server('127.0.0.1', 5051, app, threaded=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -47,6 +60,31 @@ def run_browser_checks():
                 page.get_by_role('button', name='Create my account').click()
                 page.wait_for_url('http://127.0.0.1:5051/')
                 assert page.get_by_text('Harvest Tester', exact=True).is_visible()
+                page.get_by_role('link',name='Comparison & Graphs',exact=True).click()
+                expect(page.locator('#modelComparison svg')).to_be_visible()
+                assert page.locator('.chart svg').count() >= 4
+                assert page.locator('#modelComparison rect').count() == 13
+                expect(page.locator('#auditChart svg')).to_be_visible()
+                assert page.get_by_text('Live crop accuracy: unavailable — no outcome labels',exact=True).is_visible()
+                assert page.locator('#apiPriceChart svg').count() > 0
+                page.locator('#diagnosticModel').select_option('Logistic Regression')
+                assert 'Logistic Regression' in page.locator('#confusionChart svg').get_attribute('aria-label')
+                page.screenshot(path=str(output / 'comparison-desktop.png'),full_page=True)
+                page.screenshot(path=str(output / 'comparison-preview.png'))
+                with page.expect_download() as download_info:
+                    page.locator('[data-chart="modelComparison"]').click()
+                download=download_info.value
+                download.save_as(str(output / 'model-comparison.svg'))
+                assert '<svg' in (output / 'model-comparison.svg').read_text(encoding='utf-8')
+                page.set_viewport_size({'width':390,'height':844})
+                page.screenshot(path=str(output / 'comparison-mobile.png'),full_page=True)
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                page.set_viewport_size({'width':1440,'height':1000})
+                page.locator('#trainComparison').click()
+                expect(page.locator('#trainComparison')).to_be_disabled()
+                expect(page.locator('#trainingStatus')).to_have_attribute('data-state','complete',timeout=120000)
+                expect(page.locator('#modelComparison svg')).to_be_visible()
+                page.goto('http://127.0.0.1:5051/')
                 page.locator('[data-preset="Kodagu"]').click()
                 assert page.locator('#district').input_value() == 'Kodagu'
                 assert page.locator('#crop_type').input_value() == 'Perennial'
@@ -126,6 +164,26 @@ def run_browser_checks():
                     return cards.every((c, i) => i === 0 || Number(cards[i-1].dataset.netProfit) <= Number(c.dataset.netProfit));
                 })''')
                 page.screenshot(path=str(output / 'belagavi-results-mobile.png'), full_page=True)
+                page.goto('http://127.0.0.1:5051/?district=Udupi')
+                page.locator('#season').select_option('Kharif')
+                page.locator('#crop_type').select_option('Annual')
+                page.locator('#btnSubmitForm').click()
+                page.wait_for_url('**/predict')
+                rice=page.locator('.crop-result-card[data-crop="Rice"]')
+                expect(rice).to_be_visible()
+                expect(rice.locator('.review-badge')).to_have_text('Financial review needed')
+                assert float(rice.get_attribute('data-net-profit')) < 0
+                msp=rice.locator('details').filter(has=page.locator('summary',has_text='Official MSP comparison'))
+                msp.locator('summary').click()
+                expect(msp).to_contain_text('8,452.78')
+                expect(msp).to_contain_text('Paddy basis UNVERIFIED')
+                expect(rice).to_contain_text('Statewide reference estimate')
+                expect(rice.locator('.confidence-badge')).to_have_text('Low confidence')
+                assert page.locator('.district-fit-summary').get_by_text('Rice',exact=True).is_visible()
+                page.screenshot(path=str(output / 'udupi-rice-mobile.png'),full_page=True)
+                assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+                page.set_viewport_size({'width':1440,'height':1000})
+                rice.screenshot(path=str(output / 'udupi-rice-review.png'))
                 page.get_by_role('button', name='Sign out').click()
                 page.get_by_role('link', name='Sign in', exact=True).first.click()
                 page.get_by_role('link',name='Forgot password?',exact=True).click()
@@ -145,6 +203,7 @@ def run_browser_checks():
                 browser.close()
                 print('PASS: registration, login, logout, presets, predictions, calculator, filters, field restore, reset, mobile overflow, and JavaScript errors.')
         finally:
+            benchmarks_patch.stop()
             price_refresh.stop()
             server.shutdown()
             thread.join()

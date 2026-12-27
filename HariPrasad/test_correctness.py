@@ -104,12 +104,14 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(records[0]['crop'],'Maize')
         self.assertNotIn('near_break_even',records[0])
 
-    def test_loss_and_out_of_range_fallback_are_excluded(self):
+    def test_loss_stays_visible_for_review_and_invalid_prices_are_excluded(self):
         fake=FixtureClassifier(distribution(Coffee=1))
         with patch('app.stage1_model',fake),patch.object(advisor.stage2_model,'predict',return_value=[5000]):
             result=recommend()
-        self.assertTrue(result.empty)
-        self.assertIn('Non-positive',result.attrs['excluded'][-1]['reason'])
+        self.assertEqual(list(result.crop),['Coffee'])
+        self.assertLess(result.iloc[0].net_profit,0)
+        self.assertTrue(result.iloc[0].financial_review)
+        self.assertTrue(advisor.result_groups(result.to_dict('records'))[0]['review_required'])
         with patch('app.stage1_model',fake),patch.object(advisor.stage2_model,'predict',return_value=[999999]):
             result=recommend()
         self.assertTrue(result.empty)
@@ -197,16 +199,19 @@ class ReleaseTests(unittest.TestCase):
                 with gzip.open(run/'market_model.pkl.gz','wb') as stream:pickle.dump({'features':training.FEATURES,'selected':'last_month_baseline','known_pairs':[]},stream)
             with patch('training.MODELS',models),patch('app.quote',return_value=None),patch('app.quote_issues',return_value=[]):
                 save_json(models/'active.json',{'run_id':'first'})
-                self.assertEqual(list(recommend().crop),['Coffee'])
+                self.assertIn('first',training.crop_classifier(advisor.stage1_model)[1])
+                original=recommend().to_dict('records')
                 save_json(models/'active.json',{'run_id':'second'})
                 result=recommend()
-                self.assertEqual(list(result.crop),['Arecanut'])
-                self.assertIn('second',result.iloc[0].crop_model_source)
+                self.assertIn('second',training.crop_classifier(advisor.stage1_model)[1])
+                self.assertEqual(result.to_dict('records'),original)
+                self.assertEqual(result.iloc[0].crop_model_source,'Bundled crop classifier')
                 bad=models/'bad';bad.mkdir();save_json(bad/'manifest.json',{'run_id':'bad'})
                 save_json(models/'active.json',{'run_id':'bad'})
                 result=recommend()
                 self.assertEqual(list(result.crop),['Coffee'])
-                self.assertIsNotNone(result.attrs['model_warning'])
+                self.assertIsNone(result.attrs['model_warning'])
+                self.assertIsNotNone(training.crop_classifier(advisor.stage1_model)[2])
 
 
 class ReportTests(unittest.TestCase):

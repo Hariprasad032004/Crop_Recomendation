@@ -24,11 +24,12 @@
     {% for warning in warnings %}<p class="alert alert-error" role="alert">{{ warning }}</p>{% endfor %}
     <div class="field-meta-tags"><span class="meta-tag">{{ form_data.agro_zone }}</span><span class="meta-tag">{{ form_data.soil_type }}</span><span class="meta-tag">{{ form_data.water_source }}</span><span class="meta-tag">{{ form_data.rainfall }} mm input rainfall</span></div>
     <div class="kpi-summary-grid">
-      <div class="kpi-card"><div class="kpi-details"><span class="kpi-label">Screened options</span><span class="kpi-value">{{ summary.total_crops }}</span><span class="kpi-sub">Positive base return after transport</span></div></div>
+      <div class="kpi-card"><div class="kpi-details"><span class="kpi-label">Screened options</span><span class="kpi-value">{{ summary.total_crops }}</span><span class="kpi-sub">Field-fit crops with usable price estimates</span></div></div>
       <div class="kpi-card"><div class="kpi-details"><span class="kpi-label">Separate comparisons</span><span class="kpi-value">{{ summary.group_count }}</span><span class="kpi-sub">No overall winner across price bases or durations</span></div></div>
       <div class="kpi-card"><div class="kpi-details"><span class="kpi-label">Minimum model score</span><span class="kpi-value">{{ summary.cutoff_pct|int }}%</span><span class="kpi-sub">Screening rule, not a success probability</span></div></div>
       <div class="kpi-card"><div class="kpi-details"><span class="kpi-label">Crop model</span><span class="kpi-sub">{{ summary.model_source }}</span></div></div>
     </div>
+    {% if field_fit %}<div class="district-fit-summary"><h2>{{ district }} · field-fit shortlist</h2><p>Crop fit and estimated profit answer different questions. A price-model loss does not mean a crop cannot grow here. This shortlist reflects your inputs and duration selection, not every crop grown in the district.</p><div class="district-fit-items">{% for crop in field_fit %}<div><strong>{{ crop.crop }}</strong><span>{{ crop.duration }} · raw fit {{ crop.raw_fit_score }}%</span><small>{{ crop.financial_status }}</small></div>{% endfor %}</div></div>{% endif %}
   </div></section>
   <section class="calculator-section no-print"><div class="wrap"><div class="calculator-card">
     <div class="calc-header"><div class="calc-title"><h3>Farm size and scenario calculator</h3><p>Scale the reference estimates for your land area.</p></div></div>
@@ -40,7 +41,7 @@
     <div class="ranking-control"><label for="rankingView">Rank within each group</label><select id="rankingView"><option value="profit_asc">Profit: low to high</option><option value="profit_desc">Profit: high to low</option><option value="fit">Relative fit: high to low</option><option value="balanced">Fit-weighted profit: high to low</option></select></div>
   </div></section>
   <main class="results-list-section"><div class="wrap">
-    <div class="estimate-note"><p><strong>Planning estimates, not guaranteed earnings.</strong> Reference yields and costs are not measured on your farm. Default order: profit low to high within each comparison.</p><details><summary>How to read these estimates</summary>
+    <div class="estimate-note"><p><strong>Statewide reference estimates, not guaranteed earnings.</strong> Yield and cultivation cost are fixed per crop across districts and are not measured on your farm. District selection affects crop fit and may affect prices; it does not supply a district farm budget. Default order: profit low to high within each comparison.</p><details><summary>How to read these estimates</summary>
       <p><strong>Read the price source on each card.</strong> Reported mandi prices, monthly forecasts and bundled model estimates are ranked separately. Prices reflect their displayed date or model basis; they do not forecast the selected {{ season }} harvest.</p>
       <p>Relative fit is normalized within annual or perennial crop classes before screening. It is not the probability of a successful harvest. Use the selector for profit high to low, relative fit, or fit-weighted profit. Position 1 in ascending order means the lowest estimated profit, not the best crop.</p>
       <p>Ranges vary price and yield together by ±20%, hold cultivation cost fixed and scale transport with yield. These are sensitivity scenarios, not confidence intervals. Perennial figures describe a mature plantation's reference harvest, exclude establishment years, and are never ranked against annual crops.</p>
@@ -48,12 +49,13 @@
     <p id="filterEmpty" class="account-notice" hidden>No crops match this filter. Try All options.</p>
     {% for group in groups %}
     <section class="crop-ranking-group" data-duration="{{ group.duration|lower }}">
-      <h2 class="comparison-heading">{{ group.duration }} · {{ group.basis }}</h2>
+      <h2 class="comparison-heading">{% if group.review_required %}Price/cost review needed · {% endif %}{{ group.duration }} · {{ group.basis }}</h2>
+      {% if group.review_required %}<p class="financial-review-note">These crops passed field-fit screening, but their base price/cost scenario breaks even or makes a loss. They are shown for review, not as profitable recommendations. Verify local product prices and actual farm costs.</p>{% endif %}
       {% if group.duration == 'Perennial' %}<p class="comparison-note">Mature plantation reference harvest only. This is not an annualized investment return.</p>{% endif %}
       <div class="crop-cards-container">
       {% for crop in group.results %}
         <article class="crop-result-card" data-crop-type="{{ crop.crop_type|lower }}" data-bcr="{{ crop.benefit_cost_ratio }}" data-net-profit="{{ crop.net_profit }}" data-gross-revenue="{{ crop.gross_revenue }}" data-cost="{{ crop.total_cost }}" data-transport="{{ crop.transport_cost }}" data-cultivation="{{ crop.cultivation_cost }}" data-profit-low="{{ crop.profit_low }}" data-profit-high="{{ crop.profit_high }}" data-fit="{{ crop.suitability_score }}" data-ranking-score="{{ crop.ranking_score }}" data-crop="{{ crop.crop }}" data-return-period="{{ crop.return_period }}">
-          <div class="card-rank-bar"><span class="rank-pill standard-pill"><span class="group-rank">{{ loop.index }}</span> in this comparison</span><div class="crop-tags-wrap"><span class="tag-badge">{{ crop.crop_type }}</span><span class="tag-badge confidence-badge">{{ crop.price_confidence }}</span></div></div>
+          <div class="card-rank-bar"><span class="rank-pill standard-pill"><span class="group-rank">{{ loop.index }}</span> in this comparison</span><div class="crop-tags-wrap"><span class="tag-badge">{{ crop.crop_type }}</span>{% if crop.financial_review %}<span class="tag-badge review-badge">Financial review needed</span>{% endif %}<span class="tag-badge confidence-badge">{{ crop.price_confidence }}</span></div></div>
           <div class="card-inner-grid">
             <div class="crop-media-col">
               <div class="crop-image-wrapper"><img src="/static/images/crops/{{ crop.image }}" alt="{{ crop.crop }}" class="crop-image-fluid" loading="lazy" onerror="this.onerror=null; this.src='/static/images/crops/default.jpg';"></div>
@@ -62,6 +64,17 @@
             <div class="crop-details-col">
               <div class="crop-headline"><h3 class="crop-name">{{ crop.crop }}</h3><div class="profit-highlight"><span class="profit-label">Estimated profit per hectare</span><span class="profit-number per-ha-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="profit-unit">per hectare / {{ crop.return_period }}</span><div class="farm-total">Estimated farm total: <span class="dynamic-profit">₹{{ "{:,.2f}".format(crop.net_profit) }}</span><span class="dynamic-unit">for 1 hectare / {{ crop.return_period }}</span></div></div></div>
               {% if crop.near_break_even %}<p class="near-break-even"><strong>Near break-even.</strong> Base profit is less than 10% of total cost. Small changes in price or yield could erase it; do not treat this as a reliable earning forecast.</p>{% endif %}
+              <p class="comparison-note">{{ crop.economics_scope|default('Statewide reference estimate; fixed crop yield and cultivation cost.') }}</p>
+              {% if crop.high_return_review %}<p class="financial-review-note"><strong>High-return review needed.</strong> Net return exceeds twice the reference total cost. Confirm the local sale price, yield unit and complete farm budget before relying on this figure.</p>{% endif %}
+              {% if crop.msp_comparison %}
+              {% set msp = crop.msp_comparison %}
+              <details class="price-review"><summary>Official MSP comparison{% if msp.available %} · {{ msp.marketing_year }} · ₹{{ "{:,.0f}".format(msp.price) }}/q{% endif %}</summary>
+                {% if msp.available %}<p>{{ msp.product }} · {{ msp.season }} {{ msp.marketing_year }}. Selected price minus benchmark: ₹{{ "{:,.2f}".format(msp.difference_per_q) }}/q.</p>
+                <p>Conditional net at MSP: <strong>₹{{ "{:,.2f}".format(msp.conditional_net_per_ha) }}/ha</strong>, using the same reference yield and costs. This is a separate per-hectare scenario; it does not change ranking or farm totals.</p>
+                <p><a href="{{ msp.source_url }}" target="_blank" rel="noopener noreferrer">Official benchmark source</a></p>{% endif %}
+                <p>{{ msp.note }}</p>
+              </details>{% endif %}
+              {% if crop.financial_review %}<p class="financial-review-note"><strong>{{ 'Estimated loss' if crop.net_profit < 0 else 'Break-even estimate' }}.</strong> The displayed price, reference yield and costs produce this result. Crop fit is unchanged; a verified local price and farm-specific costs are needed before an economic decision.</p>{% endif %}
               <div class="sensitivity-box"><strong>Farm-total sensitivity:</strong> <span class="dynamic-range">₹{{ "{:,.2f}".format(crop.profit_low) }} to ₹{{ "{:,.2f}".format(crop.profit_high) }}</span><span>Price and yield ±20% together. {% if crop.profit_low < 0 %}The downside scenario makes a loss.{% endif %}</span></div>
               <div class="metrics-grid">
                 <div class="metric-tile"><div class="metric-meta"><span class="metric-label">{{ crop.price_kind }}</span><span class="metric-value">₹{{ "{:,.2f}".format(crop.predicted_price) }} / qtl</span><span class="metric-sub">{{ crop.price_source }} · {{ crop.price_scope }}{% if crop.price_date %} · {{ crop.price_date }}{% endif %}</span><span class="metric-sub">Price scenario: ₹{{ "{:,.2f}".format(crop.price_low) }}-₹{{ "{:,.2f}".format(crop.price_high) }}/qtl</span><span class="metric-sub">Variety: {{ crop.price_variety }} · Grade: {{ crop.price_grade }}</span></div></div>
@@ -79,7 +92,7 @@
       </div>
     </section>
     {% else %}
-      <div class="empty-state"><h2>No crops passed the screening rules</h2><p>A crop needs a model score of at least {{ summary.cutoff_pct|int }}%, a usable price and positive base net return. Check the exclusion details and your measured field inputs; do not change real measurements just to obtain a recommendation.</p><a href="/" class="btn btn-primary">Return to Field Configuration</a></div>
+      <div class="empty-state"><h2>No priced crops passed the screening rules</h2><p>A priced card needs a model score of at least {{ summary.cutoff_pct|int }}% and a usable price. Any unpriced field-fit crops are listed above. Check exclusion details and your measured inputs; do not change real measurements just to obtain a recommendation.</p><a href="/" class="btn btn-primary">Return to Field Configuration</a></div>
     {% endfor %}
     {% if excluded %}<details class="exclusions"><summary>{{ excluded|length }} crops excluded from the shortlist</summary><ul>{% for item in excluded %}<li><strong>{{ item.crop }}:</strong> {{ item.reason }}</li>{% endfor %}</ul></details>{% endif %}
   </div></main>

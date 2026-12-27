@@ -177,7 +177,7 @@ class CropAdvisorTests(unittest.TestCase):
                     self.assertTrue(results.attrs['excluded'])
                     continue
                 self.assertTrue((results.raw_fit_score >= 5).all())
-                self.assertTrue((results.net_profit > 0).all())
+                self.assertTrue((results.financial_review == (results.net_profit <= 0)).all())
                 self.assertTrue((results.crop_type == 'Annual').all())
                 for _, group in results.groupby(['crop_type','price_basis']):
                     self.assertTrue(group.net_profit.is_monotonic_increasing)

@@ -6,14 +6,19 @@ import math
 from pathlib import Path
 from auth import init_auth
 from live_config import DATA, now_ist
-from live_data import DataUnavailable, read_json, refresh_daily, quote, quote_issues, status, weather, review_daily_rows
-from training import active_folder, predict_month, crop_classifier
+from live_data import (DataUnavailable, read_json, refresh_daily, quote, quote_issues,
+                       status, weather, review_daily_rows, data_warnings)
+from training import active_folder, predict_month
 from price_policy import price_problem, sensitivity
 from reports import init_reports, store_report
 from model_io import load_model
+from comparison import init_comparison
+from msp import comparison as msp_comparison
 
-app = Flask(__name__)
 BASE_DIR = Path(__file__).resolve().parent
+# Keep the existing root-launch account store when imported by a WSGI server
+# or launched from a different working directory. Never switch stores by cwd.
+app = Flask(__name__, instance_path=str(BASE_DIR.parent / 'instance'))
 init_auth(app)
 
 print("Database location:", app.config["DATABASE"])
@@ -96,7 +101,9 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
                                    water_source_enc, elevation]],
                                  columns=stage1_features)
 
-    classifier, model_source, model_warning = crop_classifier(stage1_model)
+    # Keep the original production classifier. Comparison training publishes
+    # evaluation artifacts only and cannot switch crop recommendations.
+    classifier, model_source, model_warning = stage1_model, 'Bundled crop classifier', None
     crop_probs = classifier.predict_proba(stage1_input)[0]
     crop_classes = classifier.classes_
 
@@ -119,9 +126,13 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
     suitable_crop_names = encoders['crop'].inverse_transform(suitable_crops_encoded)
 
     results = []
+    field_fit = []
     current_year = now_ist().year
     for idx, crop_enc, crop_name in zip(top_indices, suitable_crops_encoded, suitable_crop_names):
         ref_row = crop_reference[crop_reference['crop_encoded'] == crop_enc].iloc[0]
+        field_fit.append({'crop':crop_name,'duration':duration_lookup.get(crop_enc),
+                          'raw_fit_score':round(float(crop_probs[idx])*100,2),
+                          'financial_status':'Price unavailable'})
 
         stage2_input = pd.DataFrame([[crop_enc, district_enc, zone_enc, season_enc,
                                        current_year, ref_row['msp_per_quintal'],
@@ -161,9 +172,10 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
             continue
 
         profit_info = calculate_profitability(ref_row, predicted_price)
-        if profit_info['net_profit'] <= 0:
-            excluded.append({'crop':crop_name,'reason':'Non-positive base net return after cultivation and transport costs.'})
-            continue
+        # A price-model loss is not evidence that a crop is unsuitable for a
+        # district. Keep its signed estimate visible in a separate review group.
+        profit_info['financial_review'] = profit_info['net_profit'] <= 0
+        field_fit[-1]['financial_status'] = 'Price/cost review needed' if profit_info['financial_review'] else 'Positive base estimate'
         profit_info['crop'] = crop_name
         profit_info['crop_type'] = duration_lookup.get(crop_enc)
         duration = duration_lookup.get(crop_enc)
@@ -182,8 +194,19 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
         profit_info['price_variety'] = price_data.get('price_variety','Unspecified')
         profit_info['price_grade'] = price_data.get('price_grade','Unspecified')
         profit_info['price_warnings'] = price_notes + price_data.get('price_warnings',[])
-        if predicted_price < ref_row['msp_per_quintal']:
-            profit_info['price_warnings'].append('Below the supplied support-price reference; that reference is not a verified current MSP or guaranteed sale price.')
+        profit_info['price_warnings'] = sorted(set(profit_info['price_warnings'] +
+                                                   data_warnings(district)))
+        profit_info['economics_scope'] = 'Statewide reference estimate; yield and cultivation cost are fixed per crop across districts.'
+        profit_info['economics_source'] = 'Supplied crop_reference.csv; farm budgets and product basis are not independently verified.'
+        profit_info['msp_comparison'] = msp_comparison(crop_name, profit_info['predicted_price'],
+                                                     profit_info['expected_yield'], profit_info['total_cost'])
+        if crop_name == 'Rice':
+            profit_info['price_warnings'].append('Rice yield product basis is unverified: paddy and milled rice are not interchangeable.')
+        profit_info['high_return_review'] = profit_info['net_profit'] > 2 * profit_info['total_cost']
+        if profit_info['high_return_review']:
+            profit_info['price_warnings'].append('High-return review: net return exceeds twice total cost. Verify local price, saleable yield and all cultivation costs; this is a screening rule, not evidence of achievable earnings.')
+        if crop_name == 'Onion':
+            profit_info['price_warnings'].append(f"Unit check: {profit_info['expected_yield']:g} quintals/ha = {profit_info['expected_yield']/10:g} tonnes/ha. Cultivation cost is a statewide reference; no district budget has been verified.")
         reference_year=feature_config.get('price_reference_last_year',current_year)
         if current_year > reference_year and profit_info['price_basis']=='Bundled model estimates':
             profit_info['price_warnings'].append(f'Inference year exceeds the supplied dataset ending in {reference_year}; trees cannot extrapolate price trends reliably.')
@@ -195,7 +218,7 @@ def recommend_and_rank(district, season, soil_type, water_source, agro_climatic_
     if not results_df.empty:
         results_df = results_df.sort_values(by=['crop_type','price_basis','net_profit','crop'],ascending=[True,True,True,True]).reset_index(drop=True)
         results_df.index += 1
-    results_df.attrs.update(excluded=excluded,model_source=model_source,model_warning=model_warning,
+    results_df.attrs.update(excluded=excluded,field_fit=field_fit,model_source=model_source,model_warning=model_warning,
                             min_raw_fit=MIN_RAW_FIT,year=current_year)
     return results_df
 
@@ -207,14 +230,16 @@ def result_groups(records):
         row = dict(row)
         row['near_break_even'] = 0 < row['net_profit'] < row['total_cost'] * 0.10
         row['break_even_price'] = round(row['total_cost'] / row['expected_yield'], 2) if row['expected_yield'] else 0
-        key=(row['crop_type'],row['price_basis'])
-        groups.setdefault(key,{'duration':key[0],'basis':key[1],'results':[]})['results'].append(row)
+        row['financial_review'] = row['net_profit'] <= 0
+        key=(row['crop_type'],row['price_basis'],row['financial_review'])
+        groups.setdefault(key,{'duration':key[0],'basis':key[1],'review_required':key[2],'results':[]})['results'].append(row)
     for group in groups.values():
         group['results'].sort(key=lambda row: (row['net_profit'], row['crop']))
-    return list(groups.values())
+    return sorted(groups.values(),key=lambda group:(group['review_required'],group['duration'],group['basis']))
 
 
 init_reports(app, result_groups)
+init_comparison(app)
 
 
 def render_data_page(district, weather_data=None, errors=None, message=None):
@@ -239,6 +264,8 @@ def render_data_page(district, weather_data=None, errors=None, message=None):
         weather_data=weather_data,
         daily_prices=district_prices,
         daily_status=data_status['daily'],
+        daily_diagnostics=read_json(DATA/'daily_diagnostics.json',daily.get('diagnostics',{})),
+        daily_attempt=read_json(DATA/'daily_last_attempt.json',{}),
         monthly_records=data_status['monthly_records'],
         monthly_range=data_status['monthly_range'],
         weather_observations=data_status['weather_observations'],
@@ -404,6 +431,7 @@ def predict():
         }
 
         snapshot = dict(results=records, summary=summary, form_data=form_data,
+                        field_fit=results_df.attrs.get('field_fit',[]),
                         district=district, season=season, warnings=warnings,
                         excluded=results_df.attrs.get('excluded',[]),
                         generated_at=now_ist().isoformat(), live_data_warning=live_data_warning)

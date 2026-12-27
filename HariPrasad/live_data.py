@@ -6,6 +6,9 @@ import math
 import os
 import tempfile
 import time
+import logging
+from collections import Counter
+from email.utils import parsedate_to_datetime
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -13,8 +16,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-from live_config import DATA, COORDS, CROPS, COMMODITY_NAMES, DISTRICT_NAMES, key, now_ist
-from price_policy import POLICY_VERSION, mass_unit, review_record, price_problem, STRICT_PRODUCTS
+from live_config import DATA, COORDS, CROPS, COMMODITY_NAMES, DISTRICT_NAMES, PADDY_NAMES, key, now_ist
+from price_policy import POLICY_VERSION, mass_unit, review_record, price_problem, STRICT_PRODUCTS, UNVERIFIED_YIELD_PRODUCTS, AGMARKNET_RESOURCE, ARECANUT_UNIT_SOURCE
 
 class DataUnavailable(RuntimeError):
     pass
@@ -53,8 +56,9 @@ def archive_weather_observation(result, root=DATA):
                     'wind_speed_10m':current.get('wind_speed_10m')})
     save_json(path,records)
 
-def fetch_json(url, timeout=25, retries=1):
+def fetch_json(url, timeout=25, retries=3):
     for attempt in range(retries+1):
+        delay = min(60, 2 * 2**attempt)
         try:
             req=Request(url,headers={'Accept':'application/json','User-Agent':'KarnatakaCropAdvisor-Academic/2.0'})
             with urlopen(req,timeout=timeout) as response:
@@ -64,12 +68,24 @@ def fetch_json(url, timeout=25, retries=1):
             if not isinstance(result,dict): raise DataUnavailable('Unexpected provider response.')
             return result
         except HTTPError as exc:
-            if exc.code not in (429,500,502,503,504) or attempt==retries:
+            if exc.code not in (429,500,502,503,504,520,521,522,523,524,530) or attempt==retries:
                 raise DataUnavailable(f'Provider returned HTTP {exc.code}; cached data remains available.') from exc
+            retry_after = exc.headers.get('Retry-After') if exc.headers else None
+            if retry_after:
+                try:
+                    delay = max(delay, float(retry_after))
+                except ValueError:
+                    try:
+                        delay = max(delay, parsedate_to_datetime(retry_after).timestamp()-time.time())
+                    except (ValueError, TypeError, OverflowError):
+                        pass
+            if delay > 60:
+                raise DataUnavailable(f'Provider returned HTTP {exc.code}; Retry-After exceeds 60 seconds. Resume later; cached data retained.') from exc
+            logging.getLogger(__name__).warning('Provider HTTP %s; retry %s/%s in %.1fs', exc.code, attempt+1, retries, delay)
         except (URLError,TimeoutError,ValueError,OSError) as exc:
             if attempt==retries:
                 raise DataUnavailable('Could not reach the data provider. Check the internet connection and retry.') from exc
-        time.sleep(.6*(attempt+1))
+        time.sleep(delay)
     raise DataUnavailable('Provider unavailable.')
 
 def age_days(value, today=None):
@@ -87,7 +103,8 @@ def weather(district, force=False, root=DATA):
     path=Path(root)/'weather'/f'{key(district)}.json'
     saved=read_json(path)
     if saved and not force and time.time()-path.stat().st_mtime<1800:
-        return {**saved,'cache_status':'cached','stale':False}
+        age=(now_ist()-datetime.fromisoformat(saved['fetched_at'])).total_seconds()
+        if age<1800: return {**saved,'cache_status':'cached','stale':False}
     latitude,longitude=COORDS[district]
     params={'latitude':latitude,'longitude':longitude,'current':'temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m',
             'daily':'temperature_2m_mean,precipitation_sum,precipitation_probability_max','forecast_days':7,'timezone':'Asia/Kolkata'}
@@ -106,24 +123,51 @@ def weather(district, force=False, root=DATA):
                 'units':raw.get('current_units',{}),'forecast_units':raw.get('daily_units',{}),
                 'cache_status':'fetched','stale':False,'data_kind':'Modelled weather and forecast; not station observations.'}
         archive_weather_observation(result,root)
+        save_json(Path(root)/'weather_attempts'/f'{key(district)}.json',dict(status='ok',attempted_at=result['fetched_at']))
         save_json(path,result); return result
     except DataUnavailable as exc:
+        save_json(Path(root)/'weather_attempts'/f'{key(district)}.json',dict(status='failed',attempted_at=now_ist().isoformat(),error=str(exc)))
         if saved: return {**saved,'cache_status':'stale cache','stale':True,'warning':str(exc)}
         raise
 
-def normalize_daily(raw, today=None, provider_unit=None):
-    rows=[]; rejected=0; today=today or now_ist().date()
+def normalize_daily(raw, today=None, provider_unit=None, diagnostics=None, provider_source_url=None):
+    rows=[]; today=today or now_ist().date()
+    drops=Counter(); unknown_crops=Counter(); unknown_districts=Counter(); unresolved_products=Counter()
+    source_url=provider_source_url or raw.get('meta',{}).get('source',{}).get('url')
     records=raw.get('data',raw.get('records',[]))
     if not isinstance(records,list): raise DataUnavailable('Market provider returned an invalid record list.')
     for item in records:
+        if not isinstance(item,dict):
+            drops['invalid_record']+=1; continue
+        if key(item.get('state','')) != 'karnataka':
+            drops['outside_karnataka']+=1; continue
         crop=COMMODITY_NAMES.get(key(item.get('commodity','')))
-        if not crop: continue
+        if not crop:
+            if key(item.get('commodity','')) in PADDY_NAMES:
+                drops['unverified_paddy_yield_mapping']+=1
+                unresolved_products[str(item.get('commodity',''))]+=1
+                continue
+            drops['unmatched_commodity']+=1
+            unknown_crops[str(item.get('commodity',''))]+=1
+            continue
+        district=DISTRICT_NAMES.get(key(item.get('district','')))
+        if not district:
+            drops['unmatched_district']+=1
+            unknown_districts[str(item.get('district',''))]+=1
+            continue
         try:
             stamp=item.get('date') or item.get('arrival_date','')
             stamp=datetime.strptime(stamp,'%d/%m/%Y').date() if '/' in stamp else date.fromisoformat(stamp[:10])
+        except (ValueError,TypeError):
+            drops['invalid_date']+=1; continue
+        if stamp>today:
+            drops['future_date']+=1; continue
+        try:
             lo=positive(item.get('min_price')); hi=positive(item.get('max_price')); price=positive(item.get('modal_price'))
-            if item.get('state','').lower()!='karnataka' or stamp>today or not price or not lo or not hi or not lo<=price<=hi:
-                raise ValueError('Invalid price/date/unit domain')
+            if not price or not lo or not hi:
+                drops['invalid_price']+=1; continue
+            if not lo<=price<=hi:
+                drops['invalid_price_order']+=1; continue
             supplied_unit = item.get('price_unit') or item.get('unit') or item.get('unit_of_price')
             note = str(raw.get('meta', {}).get('note', '')).lower()
             declared_unit = provider_unit or ('INR/quintal' if 'quintal' in note and 'rupee' in note else None)
@@ -131,18 +175,33 @@ def normalize_daily(raw, today=None, provider_unit=None):
             origin = 'record' if supplied_unit and factor is not None else 'provider_declared'
             if factor is None:
                 origin = 'unsupported'
-            row = {'crop':crop,'date':stamp.isoformat(),'district':DISTRICT_NAMES.get(key(item.get('district','')),item.get('district','')),
+            row = {'crop':crop,'date':stamp.isoformat(),'district':district,
                          'market':str(item.get('market','')),'commodity':str(item['commodity']),
                          'variety':str(item.get('variety','')),'grade':str(item.get('grade','')),
                          'modal_price':price * (factor or 1), 'min_price':lo * (factor or 1), 'max_price':hi * (factor or 1),
                          'unit':'INR/quintal' if factor is not None else str(supplied_unit or 'Unknown'),
                          'original_unit':str(supplied_unit or declared_unit or 'Unknown'), 'unit_origin':origin,
+                         'provider_source_url':source_url,
+                         'unit_evidence_source':ARECANUT_UNIT_SOURCE if crop=='Arecanut' and source_url==AGMARKNET_RESOURCE and factor==1 else None,
                          'policy_version':POLICY_VERSION}
             row['quality'] = review_record(row)
+            if (today-stamp).days > 7:
+                row['quality']['issues'].append('Quote is outside the seven-day eligibility window.')
+                row['quality']['eligible']=False
             rows.append(row)
-        except (ValueError,TypeError): rejected+=1
+        except (ValueError,TypeError): drops['invalid_record']+=1
     unique={tuple(r[k] for k in ('crop','date','district','market','commodity','variety','grade')):r for r in rows}
-    return list(unique.values()),rejected
+    drops['duplicate']=len(rows)-len(unique)
+    rows=list(unique.values())
+    if diagnostics is not None:
+        diagnostics.update(raw_record_count=len(records), normalized_record_count=len(rows),
+                           policy_version=POLICY_VERSION, screened_at=now_ist().isoformat(),
+                           eligible_record_count=sum(r['quality']['eligible'] for r in rows),
+                           dropped_record_count=sum(drops.values()), drop_reasons=dict(drops),
+                           unmatched_commodities=dict(unknown_crops), unmatched_districts=dict(unknown_districts),
+                           unresolved_products=dict(unresolved_products),
+                           screening_reasons=dict(Counter(issue for r in rows for issue in r['quality']['issues'])))
+    return rows,sum(drops.values())
 
 def refresh_daily(force=False, root=DATA):
     path=Path(root)/'daily_prices.json'; saved=read_json(path)
@@ -156,24 +215,49 @@ def refresh_daily(force=False, root=DATA):
         provider='Agmarknet via India API'; public_url='https://api.dharun.dev/docs/mandi'
     # Both configured daily feeds declare INR/quintal at dataset level. This is
     # not record-level evidence for ambiguous nut/coffee product forms.
-    raw=fetch_json(url); rows,rejected=normalize_daily(raw, provider_unit='INR/quintal')
-    if not rows: raise DataUnavailable('No valid Karnataka crop price records were returned. Existing prices were retained.')
-    count=raw.get('meta',{}).get('total',raw.get('total',len(raw.get('records',rows))))
+    try:
+        raw=fetch_json(url)
+    except DataUnavailable as exc:
+        save_json(Path(root)/'daily_last_attempt.json',dict(source=provider,
+                  attempted_at=now_ist().isoformat(),status='failed',error=str(exc),keyed_provider=bool(api_key)))
+        raise
+    diagnostics={}
+    # Archive even zero-match responses so mapping failures remain inspectable.
+    save_json(Path(root)/'raw'/('daily_'+now_ist().strftime('%Y%m%d_%H%M%S_%f')+'.json'),raw)
+    # Both configured feeds expose Agmarknet records, and the public proxy
+    # retains that underlying dataset declaration. Use it for Arecanut's
+    # provider-declared INR/quintal evidence in both keyed and public feeds.
+    rows,rejected=normalize_daily(raw, provider_unit='INR/quintal', diagnostics=diagnostics,
+                                provider_source_url=AGMARKNET_RESOURCE)
+    diagnostics.update(source=provider, fetched_at=now_ist().isoformat(), keyed_provider=bool(api_key))
+    save_json(Path(root)/'daily_diagnostics.json',diagnostics)
+    save_json(Path(root)/'daily_last_attempt.json',dict(source=provider,attempted_at=diagnostics['fetched_at'],
+              status='ok' if rows else 'no_matches',keyed_provider=bool(api_key)))
+    logging.getLogger(__name__).info('Daily feed diagnostics: %s', json.dumps(diagnostics))
+    if not rows: raise DataUnavailable('No recognized Karnataka crop price records were returned. See feed diagnostics; existing prices were retained.')
+    count=raw.get('meta',{}).get('total',raw.get('total',diagnostics['raw_record_count']))
+    try: count=int(count)
+    except (ValueError,TypeError): count=diagnostics['raw_record_count']
     result={'source':provider,'source_url':public_url,'fetched_at':now_ist().isoformat(),
             'latest_date':max(r['date'] for r in rows),'records':rows,'rejected_rows':rejected,
             'flagged_rows':sum(not r['quality']['eligible'] for r in rows), 'policy_version':POLICY_VERSION,
-            'provider_total':count,'possibly_truncated':int(count)> (10000 if api_key else 1000),
+            'provider_total':count,'possibly_truncated':count>diagnostics['raw_record_count'],
+            'diagnostics':diagnostics,
             'attribution':'Agmarknet, Directorate of Marketing & Inspection; Government Open Data License - India.',
             'provider_meta':raw.get('meta',{}),'scope':'Reporting Karnataka markets; availability varies by crop and day.'}
     # Store raw public payload, never a URL containing a credential.
-    save_json(Path(root)/'raw'/('daily_'+now_ist().strftime('%Y%m%d_%H%M%S')+'.json'),raw)
     save_json(path,result)
     return result
 
 def review_daily_rows(records):
     reviewed = []
     for row in records:
+        row=dict(row)
+        district=DISTRICT_NAMES.get(key(row.get('district','')))
+        if district: row['district']=district
         quality = review_record(row)
+        if not district:
+            quality['issues'].append('District name is unmatched; quote is excluded from district and statewide calculations.')
         try:
             if not 0 <= age_days(row['date']) <= 7:
                 quality['issues'].append('Quote is outside the seven-day eligibility window.')
@@ -190,6 +274,19 @@ def review_daily_rows(records):
 def quote_issues(crop, root=DATA):
     rows = review_daily_rows([r for r in read_json(Path(root)/'daily_prices.json',{}).get('records',[]) if r.get('crop') == crop])
     return sorted({issue for row in rows for issue in row['quality']['issues']})
+
+
+def data_warnings(district, root=DATA):
+    """Persist fetch failures into result snapshots, including model-only cards."""
+    root=Path(root); warnings=[]
+    daily=read_json(root/'daily_prices.json',{})
+    attempt=read_json(root/'daily_last_attempt.json',{})
+    if attempt.get('status') in ('failed','no_matches') and attempt.get('attempted_at','') >= daily.get('fetched_at',''):
+        warnings.append('Old data / market update unavailable: latest mandi refresh failed at '+attempt.get('attempted_at','unknown time')+'. '+attempt.get('error','No usable matching records.')+' The card uses its stated cached or model price, not a successful live update.')
+    attempt=read_json(root/'weather_attempts'/f'{key(district)}.json',{})
+    if attempt.get('status')=='failed':
+        warnings.append('Old weather data: latest '+district+' weather refresh failed at '+attempt.get('attempted_at','unknown time')+'. District reference climate inputs are not live weather.')
+    return warnings
 
 
 def quote(crop,district,root=DATA):
@@ -212,12 +309,15 @@ def quote(crop,district,root=DATA):
     if not local: warnings.append('Statewide fallback: no eligible district quote.')
     if group_count>1: warnings.append('Other varieties/grades were excluded from this quote group.')
     warnings.append('Reference yield product/grade equivalence has not been independently verified.')
+    if age_days(latest)>0:
+        warnings.append(f'Old data: reported quote is {age_days(latest)} day(s) old; observation date {latest}, not a live trading price.')
     # Median within a single commodity/variety/grade, not volume weighted.
     return {'price':median(r['modal_price'] for r in scoped),'price_kind':'Reported daily mandi price',
             'price_source':data['source'],'price_source_url':data['source_url'],'price_date':latest,
             'price_scope':district if local else 'Karnataka fallback (no district quote)',
             'quote_count':len(scoped),'market_names':', '.join(sorted({r['market'] for r in scoped})[:4]),
             'price_status':'recent' if age_days(latest)<=2 else 'delayed', 'price_fetched_at':data['fetched_at'],
+            'quote_age_days':age_days(latest),
             'price_basis':'Reported market prices', 'price_confidence':'Low confidence' if warnings else 'Screened quote',
             'price_warnings':warnings, 'price_variety':scoped[0]['variety'], 'price_grade':scoped[0]['grade'],
             'quote_low':min(r['min_price'] for r in scoped), 'quote_high':max(r['max_price'] for r in scoped)}
@@ -226,10 +326,21 @@ def month_back(year,month,offset):
     number=year*12+month-1-offset
     return number//12,number%12+1
 
-def fetch_month(crop,year,month,force=False,root=DATA):
+def cached_month_report(crop,year,month,root=DATA):
     path=Path(root)/'raw'/'monthly'/f'{key(crop)}_{year}_{month:02d}.json'
     saved=read_json(path)
-    if saved and not force and time.time()-path.stat().st_mtime<7*86400: return saved
+    if not saved or not isinstance(saved.get('payload',{}).get('rows'),list): return None
+    period=f'{year}-{month:02d}'
+    # A current-month snapshot must be refreshed once that month has closed.
+    complete=period < saved.get('fetched_at','')[:7]
+    recent_partial=period == now_ist().strftime('%Y-%m') and time.time()-path.stat().st_mtime<86400
+    return saved if complete or recent_partial else None
+
+
+def fetch_month(crop,year,month,force=False,root=DATA):
+    path=Path(root)/'raw'/'monthly'/f'{key(crop)}_{year}_{month:02d}.json'
+    saved=cached_month_report(crop,year,month,root)
+    if saved and not force: return saved
     params={'report_mode':'Districtwise','commodity':CROPS[crop],'year':year,'month':month,'state':16,'district':0,'export':'false'}
     url='https://api.agmarknet.gov.in/v1/price-trend/wholesale-prices-monthly?'+urlencode(params)
     raw=fetch_json(url)
@@ -247,7 +358,7 @@ def monthly_records(report):
             if not column.startswith('prices_') or positive(value) is None: continue
             # Aggregate monthly nut/coffee reports cannot establish product and
             # record-level mass-unit equivalence. Do not train on those values.
-            if report['crop'] in STRICT_PRODUCTS or price_problem(report['crop'], value): continue
+            if report['crop'] in STRICT_PRODUCTS | UNVERIFIED_YIELD_PRODUCTS or price_problem(report['crop'], value): continue
             try:
                 _,month,year=column.split('_')
                 number=list(calendar.month_name).index(month.title())
@@ -259,6 +370,7 @@ def monthly_records(report):
     return records
 
 def monthly_quote(crop,district,root=DATA):
+    if crop in STRICT_PRODUCTS | UNVERIFIED_YIELD_PRODUCTS: return None
     data=read_json(Path(root)/'monthly_prices.json',{})
     rows=[r for r in data.get('records',[]) if r['crop']==crop]
     local=[r for r in rows if r['district']==district]

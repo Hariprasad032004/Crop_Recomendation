@@ -2,6 +2,7 @@
 <span class="account-name">{{ g.user['name'] }}</span>
 <a href="{{ url_for('saved_reports') }}" class="btn btn-outline btn-sm">Saved reports</a>
 <a href="{{ url_for('live_data_page') }}" class="btn btn-outline btn-sm">Live data</a>
+<a href="{{ url_for('comparison_page') }}" class="btn btn-outline btn-sm" {% if request.endpoint == 'comparison_page' %}aria-current="page"{% endif %}>Comparison &amp; Graphs</a>
 <form action="{{ url_for('logout') }}" method="POST" class="logout-form">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
   <button class="btn btn-outline btn-sm" type="submit">Sign out</button>

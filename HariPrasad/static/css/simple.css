@@ -37,6 +37,14 @@ h1, h2, h3, .hero-headline, .crop-name { font-family: inherit; }
 .recovery-panel { max-width: 640px; margin: 40px auto; background: white; border: 1px solid #dbe4df; border-radius: 12px; }
 .recovery-steps { padding-left: 22px; margin: 24px 0; }
 .recovery-steps li { margin-bottom: 14px; }
+.district-fit-summary { margin-top:24px; padding:20px; background:#fffef9; border:1px solid #d9dfd1; border-radius:10px; }
+.district-fit-summary h2 { font-size:1.1rem; margin:0 0 8px; }
+.district-fit-summary p { font-size:.85rem; line-height:1.6; color:#52685b; }
+.district-fit-items { display:flex; flex-wrap:wrap; gap:10px; margin-top:14px; }
+.district-fit-items > div { padding:12px 16px; background:#f2f3e9; border-radius:8px; border:1px solid #d9dfd1; }
+.district-fit-items span,.district-fit-items small { display:block; margin-top:4px; font-size:.78rem; color:#52685b; }
+.financial-review-note { margin:12px 0; padding:14px; background:#fff4db; color:#744b0b; border-left:3px solid #927127; border-radius:5px; font-size:.9rem; line-height:1.6; }
+.review-badge { background:#fff4db; color:#744b0b; }
 @media (max-width: 700px) {
   .wrap { padding-inline: 18px; }
   .card-inner-grid { grid-template-columns: 1fr; padding: 16px; gap: 16px; }

@@ -7,7 +7,7 @@ recognized product; count-based prices cannot be converted without weight data.
 import math
 import re
 
-POLICY_VERSION = 1
+POLICY_VERSION = 3
 PRICE_BOUNDS = {
     'Arecanut': (10000, 100000), 'Bajra': (800, 10000),
     'Coconut': (1000, 12000), 'Coffee': (5000, 100000),
@@ -23,7 +23,10 @@ PRICE_BOUNDS = {
     'Wheat': (800, 12000),
 }
 STRICT_PRODUCTS = {'Arecanut', 'Coconut', 'Coffee'}
+UNVERIFIED_YIELD_PRODUCTS = {'Rice'}
 ARECANUT_VARIETIES = {'chali', 'halechali', 'hosachali', 'rashi', 'bette', 'dry', 'drynew', 'dryold'}
+AGMARKNET_RESOURCE = 'https://www.data.gov.in/resource/9ef84268-d588-465a-a308-a864a43d0070'
+ARECANUT_UNIT_SOURCE = 'https://sansad.in/getFile/lsapps/loksabhaquestions/annex/189/AU435_Q2doQw.pdf?source=lsapps'
 
 
 def canonical(value):
@@ -73,8 +76,16 @@ def review_record(row):
         warnings.append('Mass unit comes from a provider declaration or older cache, not the individual quote.')
     variety = canonical(row.get('variety', ''))
     commodity = canonical(row.get('commodity', ''))
-    if crop in STRICT_PRODUCTS and origin != 'record':
+    if crop in UNVERIFIED_YIELD_PRODUCTS:
+        issues.append('Reference Rice yield is not defined as paddy or milled rice; market quotes cannot be paired with it until the product basis is verified.')
+    verified_arecanut_unit = (crop == 'Arecanut' and origin == 'provider_declared'
+                             and row.get('provider_source_url') == AGMARKNET_RESOURCE
+                             and row.get('unit_evidence_source') == ARECANUT_UNIT_SOURCE
+                             and mass_unit(row.get('original_unit')) == 1.0)
+    if crop in STRICT_PRODUCTS and origin != 'record' and not verified_arecanut_unit:
         issues.append('This product requires an explicit record-level mass unit.')
+    if verified_arecanut_unit:
+        warnings.append('Arecanut unit accepted from the identified Agmarknet feed declaration, supported by the official DMI INR/quintal table; dry-nut variety screening still applies.')
     if crop == 'Arecanut' and variety not in ARECANUT_VARIETIES:
         issues.append('Arecanut product is not a recognized dry-nut variety; husk, fresh and unknown forms are excluded.')
     if crop == 'Coconut' and (variety not in {'without husk', 'withouthusk', 'dehusked', 'maturedehusked'} or 'copra' in commodity):
